@@ -1,0 +1,2806 @@
+		// ── ⑩ 状态视图与任务板 ────────────────────────────────────────────────
+		/**
+		 * 面板的「最后在哪一块」记录（设计 3.1）。存储不可用（隐私模式 / 自检环境）时**静默回落成员块**。
+		 * 键 = `dsh-team-ops:panel-tab`，值 = `{ [scope]: ledger }`，按最近使用保留最多 8 个 scope。
+		 */
+		const PANEL_TAB_KEY = 'dsh-team-ops:panel-tab'
+		const PANEL_TAB_MAX = 8
+		const panelStorageOf = () => {
+			try {
+				return typeof sessionStorage === 'undefined' || sessionStorage === null ? null : sessionStorage
+			} catch {
+				return null
+			}
+		}
+		const panelTabLedgers = () => BLOCKS.map((block) => block.ledger)
+		const readPanelTabs = () => {
+			const storage = panelStorageOf()
+			if (storage === null) return {}
+			try {
+				const raw = storage.getItem(PANEL_TAB_KEY)
+				if (typeof raw !== 'string' || raw === '') return {}
+				const parsed = JSON.parse(raw)
+				return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+			} catch {
+				return {}
+			}
+		}
+		const writePanelTab = (scope, ledger) => {
+			const storage = panelStorageOf()
+			if (storage === null) return
+			try {
+				const map = readPanelTabs()
+				delete map[scope]
+				map[scope] = ledger
+				// 淘汰按"最久没用过的那个 scope"：对象键序就是插入序，删最前面那个即可。
+				const keys = Object.keys(map)
+				while (keys.length > PANEL_TAB_MAX) delete map[keys.shift()]
+				storage.setItem(PANEL_TAB_KEY, JSON.stringify(map))
+			} catch {
+				/* 存不进去只影响"下次打开恢复上次块"，不影响这一次 */
+			}
+		}
+		/**
+		 * 当前块 + 恢复逻辑：`scope` = `workspace + '|' + teamSessionId`（换会话 / 换工作区就换 scope）。
+		 * @param scope - 作用域串。
+		 * @returns `[ledger, setLedger]`。
+		 */
+		function usePanelTab(scope) {
+			const [ledger, setLedgerState] = React.useState(() => {
+				const saved = readPanelTabs()[scope]
+				return panelTabLedgers().includes(saved) ? saved : BLOCKS[0].ledger
+			})
+			/**
+			 * 切块：**先写记录再改 state**（写失败也不拦着切）。
+			 * @param next - 目标块的 ledger。
+			 */
+			const setLedger = (next) => {
+				const target = panelTabLedgers().includes(next) ? next : BLOCKS[0].ledger
+				writePanelTab(scope, target)
+				setLedgerState(target)
+			}
+			return [ledger, setLedger]
+		}
+
+		/**
+		 * 浮窗可达性的**唯一一份**：Esc 关、Tab 圈闭、打开时聚焦（优先 `[data-autofocus]`）、关闭后把焦点还给触发者。
+		 *
+		 * `useDetailModal` 是它的薄封装：详情浮窗自带 ↑↓←→，那套 keydown 仍留在 `useDetailModal`
+		 * （`keyboard:false`）—— 两份 keydown 会互相盖掉（自检的假 document 只有一个槽位，真浏览器里也会重复处理）。
+		 * @param open - 开着吗。
+		 * @param onClose - 关它。
+		 * @param options - `{ keyboard: false }` = 键盘监听不在这里装（详情浮窗用）。
+		 * @returns 浮窗元素的 ref（元素自己 `tabIndex=-1`，因而可编程聚焦）。
+		 */
+		function useModalA11y(open, onClose, options) {
+			const keyboard = options === undefined || options === null || options.keyboard !== false
+			const modalRef = React.useRef(null)
+			const restoreRef = React.useRef(null)
+			// 回调每次渲染都换新函数 ⇒ 放进 ref 里用"当前那一份"。
+			const closeRef = React.useRef(onClose)
+			closeRef.current = onClose
+			React.useEffect(() => {
+				if (open !== true) {
+					const back = restoreRef.current
+					restoreRef.current = null
+					try {
+						if (back !== null && back !== undefined && back.isConnected !== false && typeof back.focus === 'function') back.focus()
+					} catch {}
+					return
+				}
+				// **打开前焦点在哪**（= 触发它的那个控件）：关闭时还回去。
+				if (restoreRef.current === null) {
+					try {
+						const active = typeof document === 'undefined' || document === null ? null : document.activeElement
+						if (active !== null && active !== undefined && active !== modalRef.current) restoreRef.current = active
+					} catch {
+						/* 读不到 activeElement 就不记：关闭时不还焦点，比还错地方好 */
+					}
+				}
+				const node = modalRef.current
+				if (node === null || node === undefined) return
+				let target = node
+				try {
+					const preferred = typeof node.querySelector === 'function' ? node.querySelector('[data-autofocus]') : null
+					if (preferred !== null && preferred !== undefined) target = preferred
+				} catch {}
+				try {
+					if (typeof target.focus === 'function') target.focus()
+				} catch {}
+			}, [open])
+			React.useEffect(() => {
+				if (open !== true || keyboard !== true) return () => {}
+				if (typeof document === 'undefined' || document === null || typeof document.addEventListener !== 'function') return () => {}
+				const onKey = (event) => {
+					if (event === null || event === undefined) return
+					if (event.key === 'Escape') {
+						if (typeof event.preventDefault === 'function') event.preventDefault()
+						try {
+							closeRef.current?.()
+						} catch {
+							/* 关闭回调自己抛也不许把键盘路径搞坏 */
+						}
+						return
+					}
+					if (event.key === 'Tab') trapTab(event, modalRef.current)
+				}
+				document.addEventListener('keydown', onKey)
+				return () => document.removeEventListener('keydown', onKey)
+			}, [open, keyboard])
+			return modalRef
+		}
+
+		/**
+		 * 统一回执条（设计 ⑥.1 / ⑩）：成功 `role="status"`、失败 `role="alert"`，并带
+		 * `data-notice-slot` / `data-notice-tone`（qa 用同一套选择器判）。**失败可手动关闭**。
+		 *
+		 * **可选自动隐藏**（`autoHideMs`，调用方传；不传 = 保持既有行为，一直挂着）：
+		 * 传了 `autoHideMs` 且 `onClose` 可用时，回执出现即起倒计时，到点调 `onClose()` 收起来；
+		 * **鼠标悬停暂停计时、移开从剩余时间继续**（人的口径：提示出现后要自己消失）。
+		 * @param props - `{ slot, tone, lines, onRetry, onClearFilters, onClose, autoHideMs }`；`tone` 为 null 时不渲染。
+		 * @returns 节点或 null。
+		 */
+		function NoticeBar(props) {
+			// 钩子必须在提前 return 之前调用（React 规则）；`tone` 为 null 时只是不渲染。
+			const autoHideMs = typeof props.autoHideMs === 'number' && props.autoHideMs > 0 ? props.autoHideMs : 0
+			const tone = props.tone === 'error' ? 'error' : props.tone === 'ok' ? 'ok' : null
+			const isError = tone === 'error'
+			const lines = Array.isArray(props.lines) ? props.lines : []
+			// 回执内容也是"换了一条"的判据：同色调但文案变了，倒计时要从新文案重新开始。
+			const linesKey = lines.join('\n')
+			const closeRef = React.useRef(null)
+			closeRef.current = typeof props.onClose === 'function' ? props.onClose : null
+			const autoHideTimerRef = React.useRef(null)
+			const autoHideRemainRef = React.useRef(0)
+			const autoHideDeadlineRef = React.useRef(0)
+			const autoHideHoverRef = React.useRef(false)
+			/** 清掉自动隐藏的倒计时。 */
+			function autoHideClear() {
+				if (autoHideTimerRef.current !== null) {
+					try {
+						clearTimeout(autoHideTimerRef.current)
+					} catch {
+						/* 环境不认 clearTimeout 也不影响渲染 */
+					}
+					autoHideTimerRef.current = null
+				}
+			}
+			/**
+			 * 起一次倒计时：`delay` 毫秒后调 `onClose()` 把回执收起（悬停期间到点也不收）。
+			 * @param delay - 等待毫秒数。
+			 */
+			function autoHideArm(delay) {
+				autoHideClear()
+				const wait = typeof delay === 'number' && delay > 0 ? delay : 0
+				autoHideRemainRef.current = wait
+				autoHideDeadlineRef.current = Date.now() + wait
+				autoHideTimerRef.current = setTimeout(() => {
+					autoHideTimerRef.current = null
+					if (autoHideHoverRef.current === true) return
+					if (typeof closeRef.current === 'function') closeRef.current()
+				}, wait)
+				// 自检环境里别让一个 2 秒定时器拖住进程退出（浏览器里没有 unref，行为不变）。
+				if (typeof autoHideTimerRef.current?.unref === 'function') {
+					try {
+						autoHideTimerRef.current.unref()
+					} catch {
+						/* 忽略 */
+					}
+				}
+			}
+			// 回执出现（或换了一条）才开始倒计时；收起 / 卸载时清掉旧计时器。
+			React.useEffect(() => {
+				if (tone === null || autoHideMs <= 0 || closeRef.current === null) return undefined
+				autoHideArm(autoHideMs)
+				return () => autoHideClear()
+			}, [tone, linesKey, autoHideMs])
+			if (tone === null) return null
+			/** 悬停：暂停计时（记下剩余毫秒）。 */
+			const autoHidePause = () => {
+				if (autoHideTimerRef.current === null) return
+				autoHideHoverRef.current = true
+				autoHideClear()
+				autoHideRemainRef.current = Math.max(0, autoHideDeadlineRef.current - Date.now())
+			}
+			/** 移开：从剩余时间继续（不重置成完整的 `autoHideMs`）。 */
+			const autoHideResume = () => {
+				if (autoHideHoverRef.current !== true) return
+				autoHideHoverRef.current = false
+				autoHideArm(autoHideRemainRef.current)
+			}
+			return el(
+				'div',
+				{
+					className: 'cbv-notice cbv-notice--' + (isError ? 'error' : 'ok') + ' cbv-notice--slot',
+					role: isError ? 'alert' : 'status',
+					'aria-live': isError ? 'assertive' : 'polite',
+					'aria-atomic': 'true',
+					'data-notice-slot': props.slot,
+					'data-notice-tone': isError ? 'error' : 'ok',
+					// 自动隐藏开关（只有调用方传了 `autoHideMs` 才有值）—— 失败回执默认不自动隐藏。
+					'data-notice-auto-hide': autoHideMs > 0 ? 'true' : undefined,
+					onMouseEnter: autoHidePause,
+					onMouseLeave: autoHideResume,
+				},
+				el(
+					'div',
+					{ className: 'cbv-notice-body', key: 'lines' },
+					lines.map((line, index) => el('div', { className: 'cbv-md', key: 'l' + index }, markdownNodes(line, props.slot + '-notice' + index))),
+				),
+				typeof props.onRetry === 'function'
+					? el('button', { className: 'cbv-btn cbv-notice-btn', key: 'retry', type: 'button', 'data-notice-retry': '', onClick: () => props.onRetry() }, '重试')
+					: null,
+				typeof props.onClearFilters === 'function'
+					? el('button', { className: 'cbv-btn cbv-notice-btn', key: 'clear', type: 'button', 'data-notice-clear': '', onClick: () => props.onClearFilters() }, '清除筛选')
+					: null,
+				isError && typeof props.onClose === 'function'
+					? el('button', { className: 'cbv-btn cbv-notice-btn', key: 'close', type: 'button', 'data-notice-close': '', onClick: () => props.onClose() }, '关闭')
+					: null,
+			)
+		}
+
+		/**
+		 * 通用确认浮窗（设计 ⑥.2）：标题 + 正文 + 动词主按钮；默认焦点在「取消」，Esc 关。
+		 * **只在确认后由调用方发请求** —— 取消不产生任何网络动作。
+		 * @param props - `{ open, slot, title, lines, confirmLabel, danger, busy, error, onConfirm, onCancel }`。
+		 * @returns 节点或 null。
+		 */
+		function ConfirmDialog(props) {
+			const open = props.open === true
+			const busy = props.busy === true
+			const cancel = () => {
+				if (busy) return
+				if (typeof props.onCancel === 'function') props.onCancel()
+			}
+			const modalRef = useModalA11y(open, cancel)
+			if (!open) return null
+			const lines = Array.isArray(props.lines) ? props.lines : []
+			return el(
+				'div',
+				{ className: 'cbv-overlay', key: 'confirm-overlay', onClick: cancel },
+				el(
+					'div',
+					{
+						className: 'cbv-modal cbv-modal--confirm' + (props.danger === true ? ' cbv-modal--danger' : ''),
+						key: 'confirm-modal',
+						onClick: (event) => event.stopPropagation(),
+						role: 'dialog',
+						'aria-modal': 'true',
+						'aria-label': props.title,
+						ref: modalRef,
+						tabIndex: -1,
+						'data-confirm-dialog': props.slot,
+					},
+					el(
+						'div',
+						{ className: 'cbv-modal-body', key: 'body' },
+						el('div', { className: 'cbv-confirm-title', key: 'title' }, props.title),
+						lines.map((line, index) => el('div', { className: 'cbv-confirm-line cbv-md', key: 'l' + index }, markdownNodes(line, 'confirm-' + index))),
+						props.error === undefined || props.error === null || props.error === ''
+							? null
+							: el('div', { className: 'cbv-note cbv-note--danger', key: 'error', 'data-confirm-error': '' }, props.error),
+					),
+					el(
+						'div',
+						{ className: 'cbv-modal-actions cbv-confirm-actions', key: 'actions' },
+						el('button', { className: 'cbv-btn', key: 'cancel', type: 'button', 'data-autofocus': '', 'data-confirm-cancel': '', disabled: busy, onClick: cancel }, '取消'),
+						el(
+							'button',
+							{
+								// 与「取消」同一套底样式；破坏性动作才加 `--bad`（上一轮人的口径：弹窗按钮不搞主按钮强调）。
+								className: 'cbv-btn' + (props.danger === true ? ' cbv-btn--bad' : ''),
+								key: 'go',
+								type: 'button',
+								'data-confirm-go': '',
+								disabled: busy,
+								onClick: () => {
+									if (busy) return
+									if (typeof props.onConfirm === 'function') props.onConfirm()
+								},
+							},
+							busy ? (props.busyLabel === undefined ? '处理中…' : props.busyLabel) : props.confirmLabel,
+						),
+					),
+				),
+			)
+		}
+
+		/** 骨架卡（静态灰块，不做 shimmer；`aria-hidden`，读屏只听容器里那句「正在读取…」）。 */
+		const skeletonCardsOf = (count) =>
+			Array.from({ length: count }, (_, index) =>
+				el(
+					'div',
+					{ className: 'cbv-box cbv-skel', key: 'sk' + index, 'aria-hidden': 'true' },
+					el(
+						'div',
+						{ className: 'cbv-skel-top', key: 'top' },
+						el('span', { className: 'cbv-skel-avatar', key: 'av' }),
+						el(
+							'div',
+							{ className: 'cbv-skel-lines', key: 'lines' },
+							el('span', { className: 'cbv-skel-line cbv-skel-line--title', key: 't' }),
+							el('span', { className: 'cbv-skel-line', key: 's' }),
+						),
+					),
+					el('span', { className: 'cbv-skel-line cbv-skel-line--body', key: 'body' }),
+					el('span', { className: 'cbv-skel-line cbv-skel-line--bar', key: 'bar' }),
+				),
+			)
+		/**
+		 * 列表块的骨架（成员 / 角色 / 技能共用）：固定 3 张，外层 `aria-busy`。
+		 * @param props - `{ kind, label, count }`。
+		 * @returns 节点。
+		 */
+		function SkeletonList(props) {
+			const count = typeof props.count === 'number' ? props.count : 3
+			return el(
+				'div',
+				{ className: 'cbv-skel-block', 'data-skeleton': props.kind, 'aria-busy': 'true' },
+				el('span', { className: 'cbv-sr-only', key: 'say' }, props.label),
+				el('div', { className: 'cbv-mp-grid', key: 'grid' }, skeletonCardsOf(count)),
+			)
+		}
+		/**
+		 * 骨架延迟出现（设计 5.3：120ms 内完成就直接出内容，避免一闪）。
+		 * @param active - 是否处于加载态。
+		 * @returns 是否该画骨架。
+		 */
+		function useSkeletonVisible(active) {
+			const [visible, setVisible] = React.useState(false)
+			React.useEffect(() => {
+				if (active !== true) {
+					setVisible(false)
+					return () => {}
+				}
+				const timer = setTimeout(() => setVisible(true), 120)
+				return () => clearTimeout(timer)
+			}, [active])
+			return active === true && visible === true
+		}
+
+		/**
+		 * 块切换那一排（设计 3.5 / ⑩ `PanelTabs`）：`role="tablist"` + `role="tab"` + `aria-selected`，
+		 * roving `tabIndex`（选中项 0、其余 -1），`←/→` 循环、`Home/End` 到首尾。
+		 * `data-pane-block` 保持不变（qa 的选择器不受影响）。
+		 * @param props - `{ active, onSelect }`。
+		 * @returns 节点。
+		 */
+		function PanelTabs(props) {
+			const focusTab = (ledger) => {
+				try {
+					if (typeof document === 'undefined' || document === null || typeof document.querySelector !== 'function') return
+					const button = document.querySelector('[data-pane-block="' + ledger + '"]')
+					if (button !== null && button !== undefined && typeof button.focus === 'function') button.focus()
+				} catch {}
+			}
+			const onKeyDown = (event, index) => {
+				if (event === null || event === undefined) return
+				const key = event.key
+				let next = -1
+				if (key === 'ArrowRight') next = (index + 1) % BLOCKS.length
+				else if (key === 'ArrowLeft') next = (index - 1 + BLOCKS.length) % BLOCKS.length
+				else if (key === 'Home') next = 0
+				else if (key === 'End') next = BLOCKS.length - 1
+				if (next < 0) return
+				if (typeof event.preventDefault === 'function') event.preventDefault()
+				const block = BLOCKS[next]
+				props.onSelect(block.ledger)
+				focusTab(block.ledger)
+			}
+			return el(
+				'span',
+				{ className: 'cbv-tabs', key: 'tabs', role: 'tablist', 'aria-label': '团队状态分块' },
+				BLOCKS.map((block, index) =>
+					el(
+						'button',
+						{
+							key: block.ledger,
+							id: 'cbv-tab-' + block.ledger,
+							className: 'cbv-btn cbv-tab',
+							type: 'button',
+							role: 'tab',
+							'aria-selected': props.active === block.ledger ? 'true' : 'false',
+							'aria-controls': block.panelId,
+							// roving tabindex：Tab 只停一次（停在当前选中的那一枚）。
+							tabIndex: props.active === block.ledger ? 0 : -1,
+							// 块名落在 `data-` 上（不挂 title）：核对/自检按 `data-pane-block` 找这几个按钮。
+							'data-pane-block': block.ledger,
+							// 选中态不写行内 style：与筛选 chip / 记忆 chip 共用按钮族那一条
+							// `.cbv-tab[aria-selected="true"]{…}`（选中态只有一份，改一处五面板一起变）。
+							onClick: () => props.onSelect(block.ledger),
+							onKeyDown: (event) => onKeyDown(event, index),
+						},
+						block.label,
+					),
+				),
+			)
+		}
+
+		/**
+		 * 「团队状态」那一栏的外壳：**只负责作用域**（工作区 + 根会话）。
+		 *
+		 * `key={scope}` 包一层 `PanelBody`：换会话 / 换工作区时整块重挂（筛选、滚动、弹窗归零），
+		 * 同一 scope 内切块则**不重挂**（看的是同一批数据、人停在同一个上下文里）。
+		 * @param props - 席位 props（`sessions` / `slots`）。
+		 * @returns 面板。
+		 */
+		function StatusView(props) {
+			useComposerHidden(props.slots === undefined ? null : props.slots)
+			const store = props.sessions === undefined ? null : typeof props.sessions === 'function' ? props.sessions() : props.sessions
+			const workspace = useCurrentWorkspace(store)
+			const sessionId = useCurrentSessionId(store)
+			// 团队状态挂在**根会话**上（子智能体对话里点开面板也要读得到领队那一份）。
+			const teamSessionId = teamSessionIdOf(store, sessionId)
+			const scope = workspace + '|' + teamSessionId
+			return el(PanelBody, { key: scope, sessions: props.sessions, slots: props.slots, workspace, sessionId, teamSessionId, scope })
+		}
+
+		/**
+		 * 面板本体：块切换 + 首屏状态 + **保活渲染**（设计 3.3）。
+		 *
+		 * 首次激活某块才挂载；挂载后**不卸载**，用 `hidden` 隐藏（非当前块 `aria-hidden` 不是必须 —— `hidden` 已足够）。
+		 * 只有当前块 `active=true`，各块取数 effect 只在 `active` 为真时跑 ⇒ 非当前块不因窗口 focus 重复取数。
+		 * @param props - `{ sessions, slots, workspace, sessionId, teamSessionId, scope }`（由 `StatusView` 给）。
+		 * @returns 面板。
+		 */
+		function PanelBody(props) {
+			const workspace = props.workspace
+			const teamSessionId = props.teamSessionId
+			const scope = props.scope
+			// **拼参数用同一套**（`paneQueryOf`）：`/status` 在拿不到工作区时会**按会话**回落推断。
+			// 等权威会话：初次挂载拿不到 `uiSession.current` 时会落到旧会话，读出来是「不活着」。
+			const ready = useSessionAuthority()
+			const target = ready ? STATUS_ENDPOINT + paneQueryOf(workspace, teamSessionId) : ''
+			const [tab, setTab] = usePanelTab(scope)
+			// 已挂载（保活）的块：首次激活才加入，之后不删。
+			const [visited, setVisited] = React.useState(() => [tab])
+			const [tick, setTick] = React.useState(0)
+			const [snapshot, setSnapshot] = React.useState({ phase: 'loading' })
+			const [notice, setNotice] = React.useState(null)
+			// 智能体团队的开 / 关：**面板级**（切块后仍在），由 tab 行右端那一枚动作按钮承担
+			// （design-member-context-004 §九.2：探测与动作从成员块上提到这里）。
+			const [serviceInfo, setServiceInfo] = React.useState(null)
+			const [svcBusy, setSvcBusy] = React.useState(false)
+			// 防重复提交的**同步**闸：两次点击落在同一轮里时 state 还没更新，只有 ref 顶得住。
+			const svcBusyRef = React.useRef(false)
+			// 探测只做一次（面板挂载时；不随块切换重复、不轮询）。
+			const serviceProbe = React.useRef(false)
+			// 顶栏提示（打开项目 / 复制路径的回执）：**出现后 2 秒自动隐藏**；鼠标悬停时暂停计时，移开从剩余时间继续。
+			// 人报的问题：这个提示以前一直挂着不消失（`notice` 只在下一次动作时才被覆盖）。
+			const NOTICE_AUTO_HIDE_MS = 2000
+			const noticeTimerRef = React.useRef(null)
+			const noticeRemainRef = React.useRef(0)
+			const noticeDeadlineRef = React.useRef(0)
+			const noticeHoverRef = React.useRef(false)
+			const paneFill = usePaneHeight()
+			/** 切块：**块本身不卸载**，只换哪一块 active。 */
+			const selectTab = (ledger) => {
+				setTab(ledger)
+				setVisited((list) => (list.includes(ledger) ? list : [...list, ledger]))
+			}
+			// 从存储恢复出来的块也要进 visited（首帧就渲染它）。
+			React.useEffect(() => {
+				setVisited((list) => (list.includes(tab) ? list : [...list, tab]))
+			}, [tab])
+
+			/** 清掉提示的倒计时（换提示 / 卸载 / 悬停暂停都走它）。 */
+			function noticeClearTimer() {
+				if (noticeTimerRef.current !== null) {
+					try {
+						clearTimeout(noticeTimerRef.current)
+					} catch {
+						/* 环境不认 clearTimeout 也不影响渲染 */
+					}
+					noticeTimerRef.current = null
+				}
+			}
+
+			/**
+			 * 起一次倒计时：`delay` 毫秒后把提示藏掉（悬停期间到点也不藏 —— 暂停语义）。
+			 * @param delay - 等待毫秒数。
+			 */
+			function noticeArmTimer(delay) {
+				noticeClearTimer()
+				const wait = typeof delay === 'number' && delay > 0 ? delay : 0
+				noticeRemainRef.current = wait
+				noticeDeadlineRef.current = Date.now() + wait
+				noticeTimerRef.current = setTimeout(() => {
+					noticeTimerRef.current = null
+					if (noticeHoverRef.current === true) return
+					setNotice(null)
+				}, wait)
+			}
+
+			// 提示一出现就开始 2 秒倒计时；换提示 / 卸载时清掉旧计时器（不留悬空 timer）。
+			React.useEffect(() => {
+				if (notice === null) return undefined
+				noticeArmTimer(NOTICE_AUTO_HIDE_MS)
+				return () => noticeClearTimer()
+			}, [notice])
+
+			/** 悬停：暂停计时（把"还剩多少毫秒"记下来）。 */
+			function noticePause() {
+				if (noticeTimerRef.current === null) return
+				noticeHoverRef.current = true
+				noticeClearTimer()
+				noticeRemainRef.current = Math.max(0, noticeDeadlineRef.current - Date.now())
+			}
+
+			/** 移开：从剩余时间继续（不重置成完整的 2 秒）。 */
+			function noticeResume() {
+				if (noticeHoverRef.current !== true) return
+				noticeHoverRef.current = false
+				noticeArmTimer(noticeRemainRef.current)
+			}
+
+			/**
+			 * **重读的触发**（这里没有「刷新」按钮）：窗口重新获得焦点、面板重新可见，两条都只 `+1`。
+			 */
+			React.useEffect(() => {
+				const bump = () => {
+					invalidatePanes()
+					setTick((value) => value + 1)
+				}
+				const onVisible = () => {
+					try {
+						if (typeof document !== 'undefined' && document !== null && document.visibilityState !== undefined && document.visibilityState !== 'visible') return
+					} catch {
+						/* 读不到可见性就当它可见（宁可多取一次） */
+					}
+					bump()
+				}
+				const offs = []
+				try {
+					if (typeof window !== 'undefined' && window !== null && typeof window.addEventListener === 'function') {
+						window.addEventListener('focus', bump)
+						offs.push(() => window.removeEventListener('focus', bump))
+					}
+					if (typeof document !== 'undefined' && document !== null && typeof document.addEventListener === 'function') {
+						document.addEventListener('visibilitychange', onVisible)
+						offs.push(() => document.removeEventListener('visibilitychange', onVisible))
+					}
+				} catch {
+					/* 环境不认这两个事件就算（面板其余部分照常） */
+				}
+				return () => {
+					for (const off of offs) {
+						try {
+							off()
+						} catch {
+							/* 卸载时的失败不影响别的 */
+						}
+					}
+				}
+			}, [])
+
+			/**
+			 * **切到新会话/新工作区时并行预取**三个读端点（成员 / 技能 / 任务看板）。
+			 */
+			React.useEffect(() => {
+				if (!ready || typeof fetch !== 'function' || workspace === '') return undefined
+				const teamQuery = paneQueryOf(workspace, teamSessionId)
+				for (const endpoint of [MEMBERS_ENDPOINT, SKILLS_ENDPOINT, TEAM_TASKS_ENDPOINT]) {
+					try {
+						void getJsonCached(endpoint + teamQuery, { force: true }).catch(() => null)
+					} catch {
+						/* 预取失败不影响任何东西：真正需要时各块自己会再拉一次 */
+					}
+				}
+				return undefined
+			}, [workspace, teamSessionId, ready])
+
+			React.useEffect(() => {
+				if (!ready) return () => {}
+				let cancelled = false
+				if (typeof fetch !== 'function') {
+					setSnapshot({ phase: 'error', error: '当前环境没有 fetch' })
+					return () => {}
+				}
+				getJsonCached(target)
+					.then((response) => response.json().then((payload) => ({ response, payload }), () => ({ response, payload: null })))
+					.then(({ response, payload }) => {
+						if (cancelled) return
+						if (payload === null) {
+							setSnapshot({ phase: 'error', error: 'HTTP ' + response.status + '：响应不是 JSON' })
+							return
+						}
+						if (payload.ok === true) {
+							setSnapshot({ phase: 'ready', data: payload })
+							return
+						}
+						setSnapshot({ phase: 'error', error: typeof payload.error === 'string' ? payload.error : 'HTTP ' + response.status })
+					})
+					.catch((error) => {
+						if (cancelled) return
+						setSnapshot({ phase: 'error', error: '' + error })
+					})
+				return () => {
+					cancelled = true
+				}
+			}, [tick, target])
+
+			// 团队模式（本会话的智能体团队开关）探测：**只在面板挂载时读一次**，失败即"未知"。
+			// **不猜一个动词**：读不到就不画按钮（与成员块原来的口径一致）。
+			React.useEffect(() => {
+				if (!ready || serviceProbe.current === true) return
+				serviceProbe.current = true
+				if (typeof fetch !== 'function') return
+				// 读端点照规矩走**唯一的取数出口**（`getJsonCached`）：它不改任何东西。
+				// **必须带根会话的 `?session=`**：宿主 `setEnabled` 只认活着的 root Session。
+				getJsonCached(TEAM_SERVICE_ENDPOINT + paneQueryOf(workspace, teamSessionId))
+					.then((response) => response.json().then((payload) => payload, () => null))
+					.then((payload) => {
+						if (payload !== null && payload.ok === true && typeof payload.enabled === 'boolean') setServiceInfo({ enabled: payload.enabled })
+					})
+					.catch(() => {
+						/* 读不到就当未知：按钮不画（不猜动词） */
+					})
+			}, [ready, workspace, teamSessionId])
+
+			/**
+			 * 开 / 关**本会话的智能体团队**（与根会话「模型与推理等级菜单 → 使用智能体团队」同一个开关）。
+			 *
+			 * 调的是宿主 `agentTeams.setEnabled(root, enabled)`，结果是**原样回显**。**只由人点按钮才动**
+			 * （人的口径：不再二次确认）—— 不静默改 profile。`?session=` 必须带**根会话**。
+			 * 回执走面板顶栏那条既有 notice（按钮在顶栏，回执要贴着动作）。
+			 * @param action - `enable` 或 `disable`。
+			 */
+			const postTeamService = (action) => {
+				if (svcBusyRef.current) return
+				svcBusyRef.current = true
+				if (typeof fetch !== 'function') {
+					svcBusyRef.current = false
+					setNotice({ tone: 'error', text: '当前环境没有 fetch' })
+					return
+				}
+				setSvcBusy(true)
+				setNotice(null)
+				fetch(TEAM_SERVICE_ENDPOINT + paneQueryOf(workspace, teamSessionId), {
+					method: 'POST',
+					credentials: 'same-origin',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ action }),
+				})
+					.then((response) => response.json().then((payload) => ({ response, payload }), () => ({ response, payload: null })))
+					.then(({ response, payload }) => {
+						svcBusyRef.current = false
+						setSvcBusy(false)
+						if (payload !== null && payload.ok === true) {
+							const known = payload.enabled === true || payload.enabled === false
+							const text = known
+								? payload.enabled === true
+									? '已为本会话启用智能体团队（等同于模型菜单里的「使用智能体团队」）。'
+									: '已为本会话关闭智能体团队。'
+								: '已执行，但当前状态读不到；请以模型菜单里的「使用智能体团队」为准。'
+							if (known) setServiceInfo({ enabled: payload.enabled === true })
+							// 团队开关影响成员名册的读法 ⇒ 让各块重新取一次。
+							invalidatePanes()
+							setTick((value) => value + 1)
+							setNotice({ tone: 'ok', text })
+							return
+						}
+						const why = payload !== null && typeof payload.error === 'string' ? payload.error : 'HTTP ' + String(response === undefined ? '' : response.status)
+						setNotice({ tone: 'error', text: why })
+					})
+					.catch((error) => {
+						svcBusyRef.current = false
+						setSvcBusy(false)
+						setNotice({ tone: 'error', text: '请求失败：' + (error === null || error === undefined ? '未知错误' : String(error.message ?? error)) })
+					})
+			}
+
+			const postMemory = (url, body, lines) => {
+				if (busy !== '' || typeof fetch !== 'function') return
+				setBusy(url)
+				setNotice(null)
+				fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) })
+					.then((response) => response.json().then((payload) => ({ response, payload }), () => ({ response, payload: null })))
+					.then(({ response, payload }) => {
+						if (payload !== null && payload.ok === true) {
+							invalidatePanes()
+							setNotice({ tone: 'ok', lines })
+							setLocalTick((n) => n + 1)
+						} else {
+							const reason = payload !== null && typeof payload.error === 'string' ? payload.error : 'HTTP ' + response.status
+							// 带会话的错：把**实际请求 URL** 一起印出来（少了哪个参数一眼能看到，不用再猜）。
+							const detail = reason.includes('会话 id') ? ['请求：' + writeUrl] : []
+							setNotice({ tone: 'error', lines: [reason, ...detail] })
+						}
+					})
+					.catch((error) => setNotice({ tone: 'error', lines: ['' + error] }))
+					.finally(() => setBusy(''))
+			}
+
+			const data = snapshot.phase === 'ready' ? snapshot.data : null
+			// 首屏读失败时给一枚「重读」（宿主刚重启那会儿可恢复）。
+			const head =
+				snapshot.phase === 'error'
+					? el(
+							'div',
+							{ style: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600, fontSize: '14px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+							'读不到状态：' + snapshot.error,
+							el(
+								'button',
+								{ className: 'cbv-btn', key: 'retry', type: 'button', 'data-pane-retry': 'status', onClick: () => { invalidatePanes(); setTick((value) => value + 1) } },
+								'重读',
+							),
+						)
+					: null
+
+			const statusSource = data === null ? '' : text(data.source)
+			const sourceNote =
+				statusSource === '' || statusSource === 'native'
+					? null
+					: el(
+							'div',
+							{ className: 'cbv-pane-note cbv-md', key: 'status-source', 'data-status-source': statusSource },
+							markdownNodes(text(data.sourceLine) === '' ? '状态读不到。' : text(data.sourceLine), 'status-source'),
+						)
+
+			// 顶栏一行到底：块切换 | 动作 | 工作区完整路径（不单独占行）。
+			const target_ = data === null ? '' : typeof data.docsPath === 'string' ? data.docsPath : typeof data.workspace === 'string' ? data.workspace : ''
+			const projectLabel = target_ === '' ? '项目路径' : target_
+			const projectTitle = target_ === '' ? '这个工作区的路径还没取到' : '点开：' + target_ + '（主进程开本地目录；开不了就只把路径复制给你）'
+			const openProject = () => {
+				if (target_ === '') {
+					setNotice('还没取到项目路径')
+					return
+				}
+				const copy = () => {
+					try {
+						const nav = typeof navigator === 'undefined' ? undefined : navigator
+						if (nav !== undefined && nav.clipboard !== undefined && typeof nav.clipboard.writeText === 'function') {
+							nav.clipboard.writeText(target_).then(
+								() => setNotice('已复制路径：' + target_),
+								() => setNotice('路径：' + target_),
+							)
+							return
+						}
+					} catch {}
+					setNotice('路径：' + target_)
+				}
+				if (typeof fetch !== 'function') {
+					copy()
+					return
+				}
+				const url = OPEN_ENDPOINT + (workspace === '' ? '' : '?workspace=' + encodeURIComponent(workspace))
+				fetch(url, {
+					method: 'POST',
+					headers: { 'content-type': 'application/json', accept: 'application/json' },
+					credentials: 'same-origin',
+					body: JSON.stringify({ path: target_ }),
+				})
+					.then((response) => response.json().then((payload) => ({ response, payload }), () => ({ response, payload: null })))
+					.then(({ payload }) => {
+						if (payload !== null && payload.ok === true) {
+							setNotice('已在本机打开：' + target_)
+							return
+						}
+						const why = payload === null || typeof payload.error !== 'string' ? '主进程没能打开' : payload.error
+						setNotice(why + ' —— 已复制路径')
+						copy()
+					})
+					.catch(() => {
+						setNotice('主进程没能打开 —— 已复制路径')
+						copy()
+					})
+			}
+			// 顶栏提示：既有的动作回执是字符串（成功语义）；团队开关那两条按 `{ tone, text }` 给，
+			// 失败要 `role=alert`（与其余回执同一口径）。
+			const noticeView =
+				notice === null ? null : typeof notice === 'string' ? { tone: 'ok', text: notice } : notice
+			// tab 行右端：智能体团队开 / 关（**动作不是 tab**：不在 tablist 里，也没有 `aria-selected`）。
+			// 三态：开 / 关 / 未知（未知**不画**，不猜一个动词）；忙碌只 disabled + `aria-busy`，文案不变。
+			const serviceToggle =
+				serviceInfo === null
+					? null
+					: serviceInfo.enabled === true
+						? el(
+								'button',
+								{
+									className: 'cbv-btn cbv-svc-toggle cbv-svc-quiet',
+									key: 'svc-toggle',
+									type: 'button',
+									'data-team-service': 'disable',
+									disabled: svcBusy,
+									'aria-busy': svcBusy ? 'true' : undefined,
+									title: '等同于模型菜单里的「使用智能体团队」',
+									onClick: () => postTeamService('disable'),
+								},
+								'关闭智能体团队',
+							)
+						: el(
+								'button',
+								{
+									className: 'cbv-btn cbv-btn--primary' + ' cbv-svc-toggle',
+									key: 'svc-toggle',
+									type: 'button',
+									'data-team-service': 'enable',
+									disabled: svcBusy,
+									'aria-busy': svcBusy ? 'true' : undefined,
+									title: '等同于模型菜单里的「使用智能体团队」',
+									onClick: () => postTeamService('enable'),
+								},
+								'启用智能体团队',
+							)
+			const actions = el(
+				'div',
+				{ className: 'cbv-toolbar-main', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', flex: 'none' } },
+				el(PanelTabs, { active: tab, onSelect: selectTab }),
+				// 工作区按钮跟着 tab 走；团队开关在最右端（`margin-left:auto`，见 `.cbv-svc-toggle`）。
+				el('button', { className: 'cbv-btn', type: 'button', title: projectTitle, onClick: openProject }, projectLabel),
+				noticeView === null
+					? null
+					: el(
+							'span',
+							{
+								className: 'cbv-toolbar-notice',
+								style: { fontSize: '13px', color: 'var(--dsw-alias-label-tertiary)' },
+								role: noticeView.tone === 'error' ? 'alert' : 'status',
+								'data-panel-notice': '',
+								'data-notice-tone': noticeView.tone === 'error' ? 'error' : 'ok',
+								// 悬停暂停倒计时、移开继续（人要求：允许悬停时暂停计时）。
+								onMouseEnter: noticePause,
+								onMouseLeave: noticeResume,
+							},
+							noticeView.text,
+						),
+				serviceToggle,
+			)
+
+			/** 某一块的节点（只有当前块 `active`；其余保持挂载但 hidden）。 */
+			const contentOf = (block) => {
+				const active = block.ledger === tab
+				if (block.ledger === 'members') return el(MembersView, { sessions: props.sessions, reload: tick, active })
+				if (block.ledger === 'roles') return el(RolesView, { sessions: props.sessions, reload: tick, active })
+				if (block.ledger === 'skills') return el(SkillsView, { sessions: props.sessions, reload: tick, active })
+				if (block.ledger === 'board') return el(TaskBoardView, { sessions: props.sessions, slots: props.slots, reload: tick, active })
+				if (block.ledger === 'memory') return el(MemoryView, { sessions: props.sessions, reload: tick, active })
+				return el(LedgerView, { spec: block.spec, sessions: props.sessions, slots: props.slots, hideComposer: false, showHeader: false, reload: tick, active })
+			}
+			const panelOf = (block) => {
+				const active = block.ledger === tab
+				return el(
+					'div',
+					{
+						key: block.ledger,
+						id: block.panelId,
+						className: 'cbv-block-panel',
+						role: 'tabpanel',
+						'aria-labelledby': 'cbv-tab-' + block.ledger,
+						tabIndex: active ? 0 : -1,
+						// `hidden` 负责"看不见也 Tab 不到"；CSS 里还有一条 `[hidden]{display:none}` 兜底。
+						hidden: active ? undefined : true,
+						'data-panel-block': block.ledger,
+						'data-panel-active': active ? 'true' : 'false',
+					},
+					contentOf(block),
+				)
+			}
+			// `visited` 存的是 ledger 字符串；渲染时要换回块对象（保持"已挂载顺序"）。
+			const mountedLedgers = visited.includes(tab) ? visited : [...visited, tab]
+			const mountedBlocks = mountedLedgers.map((ledger) => BLOCKS.find((block) => block.ledger === ledger)).filter((block) => block !== undefined)
+
+			return el(
+				'div',
+				{
+					className: 'cbv-root',
+					'data-team-ops-pane': '',
+					'data-pane-mark': PANE_MARK,
+					// 块壳的机器可核标记（设计 5.4）：当前块 / 作用域 / 已挂载块列表。
+					'data-panel-tab': tab,
+					'data-panel-scope': scope,
+					'data-panel-visiting': mountedLedgers.join(' '),
+					style: paneFill === null ? undefined : { height: paneFill + 'px' },
+				},
+				head,
+				sourceNote,
+				actions,
+				el('div', { className: 'cbv-panels', key: 'panels', style: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: '0' } }, mountedBlocks.map(panelOf)),
+			)
+		}
+
+		/**
+		 * 一条条目**属于哪一栏**（浮窗标题用）：按 `field`（缺省 `phase`）在分栏表里找它那一栏的标签。
+		 *
+		 * 为什么要印在浮窗标题里：`← →` 是"切换分栏"，而浮窗正文只有那一张卡 —— 不写栏名的话，
+		 * "换了一栏"与"栏内翻了一条"看起来一模一样（现场就是这么把它误判成翻页的）。
+		 * @param columns - 分栏表（`{ key, label, items }`）。
+		 * @param item - 当前那一条。
+		 * @param field - 分栏键取自条目的哪个字段（缺省 `phase`；团队那一档是 `status`）。
+		 * @returns 栏名；认不出返回空串（那就只印编号，不臆造）。
+		 */
+		const labelOfColumn = (columns, item, field) => {
+			if (!Array.isArray(columns) || item === null || item === undefined) return ''
+			const key = text(item[field === undefined ? 'phase' : field])
+			for (const column of columns) {
+				if (text(column.key) === key) return text(column.label)
+			}
+			return ''
+		}
+
+		/**
+		 * 详情浮窗的键盘 / 焦点行为 —— 三块文件**共用同一份**：
+		 * Esc 关、**↑ ↓ 在本栏内翻页**（与那两个按钮同一件事）、**← → 切换分栏**（人的指定：
+		 * 上下管"这一栏里的下一条"，左右管"换一栏"）、打开后焦点移进浮窗（键盘用户不必从头 Tab）、
+		 * **关掉之后把焦点还给打开它的那张卡**、**Tab 圈在浮窗内**（浮窗是 `aria-modal` 的，
+		 * 焦点跑到遮罩后面的列表上就等于"用键盘摸到了一屏看不见的东西"）。
+		 * @param detail - 当前打开的条目（null = 关着）。
+		 * @param onClose - 关闭（Esc）。
+		 * @param onStep - 栏内翻页 ±1（两个按钮用）。
+		 * @param onColumnStep - **切换分栏** ±1（← → 用）；不给就退回 `onStep`，行为与从前一致。
+		 * @returns 浮窗元素要挂的 ref（元素自己 `tabIndex=-1`，因而可编程聚焦）。
+		 */
+		function useDetailModal(detail, onClose, onStep, onColumnStep) {
+			const modalRef = React.useRef(null)
+			// 焦点圈闭 / Esc 归还焦点：与其余浮窗**共用同一份**（`useModalA11y`）。
+			// 键盘监听仍在这一处装（详情浮窗自带 ↑↓←→，`keyboard:false` 避免两份 keydown 打架）。
+			const a11yRef = useModalA11y(detail !== null, onClose, { keyboard: false })
+			modalRef.current = a11yRef.current
+			// 回调每次渲染都换新函数 ⇒ 放进 ref 里用"当前那一份"，免得把它们写进依赖后每轮都重挂监听。
+			const handlers = React.useRef({ onStep, onClose, onColumnStep })
+			handlers.current = { onStep, onClose, onColumnStep }
+			React.useEffect(() => {
+				if (detail === null) return () => {}
+				if (typeof document === 'undefined' || document === null || typeof document.addEventListener !== 'function') return () => {}
+				const onKey = (event) => {
+					if (event === null || event === undefined) return
+					if (event.key === 'Escape') handlers.current.onClose()
+					// **↑ ↓ = 本栏内翻页**（与那两个按钮同一件事），**← → = 切换分栏**（跨栏走一格）。
+					else if (event.key === 'ArrowUp') handlers.current.onStep(-1)
+					else if (event.key === 'ArrowDown') handlers.current.onStep(1)
+					else if (event.key === 'ArrowLeft') (handlers.current.onColumnStep ?? handlers.current.onStep)(-1)
+					else if (event.key === 'ArrowRight') (handlers.current.onColumnStep ?? handlers.current.onStep)(1)
+					else if (event.key === 'Tab') trapTab(event, modalRef.current)
+				}
+				document.addEventListener('keydown', onKey)
+				return () => document.removeEventListener('keydown', onKey)
+			}, [detail])
+			return modalRef
+		}
+
+		/**
+		 * 把 Tab 圈在浮窗内：焦点在**最后一个**可聚焦元素上再按 Tab ⇒ 回第一个（Shift+Tab 反向同理）。
+		 *
+		 * 为什么要自己圈：浮窗是 `aria-modal="true"` 的，而遮罩后面的列表没有被 `inert` 掉 ——
+		 * 不圈的话 Tab 会跑到看不见的卡片上。可聚焦元素按浮窗当前那一份 DOM 现查（浮窗里翻页会换内容）。
+		 * @param event - `keydown` 事件（可能带 `shiftKey`）。
+		 * @param node - 浮窗元素（`modalRef.current`）；不是元素时什么都不做。
+		 */
+		const trapTab = (event, node) => {
+			try {
+				if (node === null || node === undefined || typeof node.querySelectorAll !== 'function') return
+				const all = Array.from(node.querySelectorAll('button,[href],input,select,textarea,[tabindex]'))
+				const focusables = all.filter((el) => el.tabIndex >= 0 && el.disabled !== true)
+				if (focusables.length === 0) return
+				const first = focusables[0]
+				const last = focusables[focusables.length - 1]
+				const active = typeof document === 'undefined' || document === null ? null : document.activeElement
+				const inside = active !== null && active !== undefined && typeof node.contains === 'function' && node.contains(active)
+				if (event.shiftKey === true) {
+					if (!inside || active === first) {
+						event.preventDefault()
+						last.focus()
+					}
+					return
+				}
+				if (!inside || active === last) {
+					event.preventDefault()
+					first.focus()
+				}
+			} catch {
+				/* 圈不住也不许把浮窗搞坏：按键照原样走 */
+			}
+		}
+
+		/**
+		 * 详情浮窗本体 —— 三块文件**共用同一份**（同一套遮罩、表头、翻页与正文渲染）。
+		 *
+		 * 写成**普通函数**（不是组件）是有意的：调用方把它内联进自己的渲染树，产出的节点与
+		 * "各写一遍这段 markup"完全一致，而实现只有一处。
+		 * @param spec - 这一条属于哪份文件（决定正文用哪张卡片）。
+		 * @param item - 正在看的那一条。
+		 * @param pool - 可翻页的那一组（= 该项所在那一栏，不跨栏）。
+		 * @param index - 这一条在 pool 里的下标（-1 = 不在其中，两个翻页按钮都不可点）。
+		 * @param onStep - 翻页 ±1。
+		 * @param onClose - 关闭。
+		 * @param modalRef - 浮窗元素的 ref（见 useDetailModal）。
+		 * @returns 浮窗节点。
+		 */
+		const detailOverlayOf = (spec, item, pool, index, onStep, onClose, modalRef, groupLabel) => {
+			const ledger = spec === undefined || spec === null ? '' : spec.ledger
+			const ordered = Array.isArray(pool) ? pool : []
+			return el(
+				'div',
+				{ className: 'cbv-overlay', key: 'overlay', onClick: onClose },
+				el(
+					'div',
+					{
+						className: 'cbv-modal',
+						onClick: (event) => event.stopPropagation(),
+						ref: modalRef,
+						role: 'dialog',
+						'aria-modal': 'true',
+						'aria-label': (text(item.id) || '条目') + ' 详情',
+						tabIndex: -1,
+					},
+					el(
+						'div',
+						{ className: 'cbv-modal-head', key: 'head' },
+						// 标题占满左侧，三个操作按钮聚在右上角：翻页与关闭在同一处，手不用来回找。
+						el(
+							'span',
+							{ className: 'cbv-modal-title', key: 'title' },
+							// **带上"是哪一栏"**（换栏这件事得看得见 —— 否则 ← → 看起来跟翻页一样），
+							// 再给「栏内第几条」。不给总数：翻页不跨栏，递一个跨栏总数会误导成还有别处可翻。
+							(groupLabel === undefined || groupLabel === '' ? '' : groupLabel + '　·　') +
+								(text(item.id) || '(无编号)') +
+								(index < 0 ? '' : '　第 ' + (index + 1) + ' 条'),
+						),
+						el(
+							'div',
+							{ className: 'cbv-modal-actions', key: 'actions' },
+							// 键盘只在**浮窗开着**时生效（人的指令：这句原来写在看板底部，而那儿按了没反应）⇒
+							// 提示就写在浮窗里、紧挨着那几个按钮，看板底部不再重复。
+							el('span', { className: 'cbv-modal-keys', key: 'keys' }, inlineNodes('`↑ ↓` 本栏内翻页 · `← →` 切换分栏 · `Esc` 关', 'keys')),
+							el('button', { className: 'cbv-btn', key: 'prev', type: 'button', disabled: index <= 0, onClick: () => onStep(-1) }, '上一条'),
+							el('button', { className: 'cbv-btn', key: 'next', type: 'button', disabled: index < 0 || index >= ordered.length - 1, onClick: () => onStep(1) }, '下一条'),
+							el('button', { className: 'cbv-btn', key: 'close', type: 'button', onClick: onClose }, '关闭'),
+						),
+					),
+					el('div', { className: 'cbv-modal-body', key: 'body' }, CARDS[ledger](item, true, () => {}, 'modal#' + text(item.id))),
+				),
+			)
+		}
+
+
+		/**
+		 * 「记忆」块：只读 status / entries（**v2 只有 active**）；唯一写动作是批量「删除」（永久、不可恢复）。
+		 *
+		 * 记忆 v2（HD-051）：载荷里没有状态档 —— 面板**没有**状态筛选、没有复核 / 退役 / 归档 / 恢复入口；
+		 * 这一屏把成熟度（系统分，没有用户打分）、条目列表（行摘要 + 行内详情）与批量删除摆出来。
+		 * 取不到就如实印原因，不画空表冒充"没有记忆"。
+		 */
+		function MemoryView(props) {
+			const active = props.active !== false
+			const store = props.sessions === undefined ? null : typeof props.sessions === 'function' ? props.sessions() : props.sessions
+			const workspace = useCurrentWorkspace(store)
+			// **写操作要按会话拿凭据**（宿主 `memory/*` 的写面走 `teamCredentialOf`）：与其它写面一样带 session。
+			// `useCurrentSessionId(store)` 在 store 缺失时直接返回 ''（它要先确认 store 可用）；
+			// 而记忆块拿到的 `props.sessions` 可能为空（读数仍能靠宿主默认工作区回落）⇒ 再走一次
+			// 不看 store 的 `resolveCurrentSessionId()`，否则写请求还是会漏 `session`。
+			const sessionId = useCurrentSessionId(store) || resolveCurrentSessionId()
+			const teamSessionId = teamSessionIdOf(store, sessionId) || sessionId
+			const [snapshot, setSnapshot] = React.useState({ phase: 'loading' })
+			const [localTick, setLocalTick] = React.useState(0)
+			const [notice, setNotice] = React.useState(null)
+			const [scopeChip, setScopeChip] = React.useState('all')
+			// 角色筛选（人 2026-12-02）：'' = 全部角色；只在「角色 / 全部来源」两档下有意义。
+			const [roleFilter, setRoleFilter] = React.useState('')
+			const [chip, setChip] = React.useState('all')
+			// 搜索（正文 / id / 证据 / 标签）：空串 = 全命中。
+			const [query, setQuery] = React.useState('')
+			// 行内展开：一次只展开一行（空串 = 全收起）。
+			const [expandedId, setExpandedId] = React.useState('')
+			// 批量选择（人 2026-12-06：不再有「选择」入口 / 「退出」出口）：勾选框**常显**在行首，
+			// 类型栏右端常驻「已选 N 条 / 全选 / 删除」；选择键 = `scope:id`（角色条目也带 scope，唯一）。
+			// 选择与筛选解耦 —— 只影响批量操作组，不展开行。
+			const [selected, setSelected] = React.useState([])
+			// 清空选择的读屏公告（sr-only live 区域；Esc / 筛选变化 / 删除收口各说一句）。
+			const [modeLive, setModeLive] = React.useState('')
+			// 批量删除：确认浮窗开着才画（`ConfirmDialog` danger）；**确认前不发请求**。
+			const [deleteConfirm, setDeleteConfirm] = React.useState(false)
+			const [deleteBusy, setDeleteBusy] = React.useState(false)
+			const [shown, setShown] = React.useState(5)
+			// 列表底部的哨兵（H1）：`IntersectionObserver` 观察它，进入视口就追加 5 条。
+			const sentinelRef = React.useRef(null)
+			// 批量删除后自己的重取（`localTick`）**不算**「换了筛选」：partial 时保留的选择要跨过这一次重读
+			// 留着（否则"未确认删除的 id 保留选择"会被清空 effect 立刻抹掉）；下一次外部重载/换筛选照常清空。
+			const keepSelectionOnReloadRef = React.useRef(false)
+			// 焦点：全选 / 删除 / 第一个类型 chip 三处落点（清空选择或失败重试时用；不再有入口按钮）。
+			const selectAllRef = React.useRef(null)
+			const batchDeleteRef = React.useRef(null)
+			const firstKindChipRef = React.useRef(null)
+			const focusFirstAvailable = (...refs) => {
+				if (typeof setTimeout !== 'function') return
+				setTimeout(() => {
+					for (const ref of refs) {
+						const node = ref === null || ref === undefined ? null : ref.current
+						if (node !== null && node !== undefined && typeof node.focus === 'function') {
+							node.focus()
+							return
+						}
+					}
+				}, 0)
+			}
+			// 清空选择（人 2026-12-06：没有选择模式，只有「选中了哪几行」）：Esc / 筛选变化 / 删除收口共用。
+			// `announce` 为 true 时给读屏一句；`restoreFocus` 为 true 时把焦点落到第一个类型 chip（入口按钮已撤）。
+			const clearSelection = (announce, restoreFocus) => {
+				setSelected([])
+				if (announce === true) setModeLive('已清空选择')
+				if (restoreFocus === true) focusFirstAvailable(firstKindChipRef)
+			}
+			const showSkeleton = useSkeletonVisible(snapshot.phase === 'loading')
+			// 雷达 tooltip：body 级 fixed 浮层（单例），显示在**鼠标指针旁**；按指针位置看四向空间，
+			// 依次尝试 下 / 上 / 右 / 左，放不下就选空间最大的方向并夹在视口内，避免出界或被裁剪。
+			const RADAR_TIP_DELAY_MS = 300
+			const radarTipTimers = React.useRef(new Map())
+			const radarTipPoints = React.useRef(new Map())
+			const radarTipElement = () => {
+				if (typeof document === 'undefined') return null
+				return document.getElementById('cbv-radar-float-tip')
+			}
+			const radarTipHide = () => {
+				const el = radarTipElement()
+				if (el === null) return
+				delete el.dataset.on
+				el.style.visibility = 'hidden'
+			}
+			const radarTipPosition = (el, x, y) => {
+				const vw = typeof window === 'undefined' ? 0 : window.innerWidth
+				const vh = typeof window === 'undefined' ? 0 : window.innerHeight
+				const width = el.offsetWidth
+				const height = el.offsetHeight
+				const gap = 12
+				const margin = 8
+				const clampX = (value) => Math.max(margin, Math.min(value, Math.max(margin, vw - margin - width)))
+				const clampY = (value) => Math.max(margin, Math.min(value, Math.max(margin, vh - margin - height)))
+				const candidates = [
+					{ left: x - width / 2, top: y + gap },
+					{ left: x - width / 2, top: y - gap - height },
+					{ left: x + gap, top: y - height / 2 },
+					{ left: x - gap - width, top: y - height / 2 },
+				]
+				const fits = (c) => c.left >= margin && c.top >= margin && c.left + width <= vw - margin && c.top + height <= vh - margin
+				const chosen = candidates.find(fits) ?? candidates[ [vh - y - gap, y - gap, vw - x - gap, x - gap].reduce((best, space, index, all) => (space > all[best] ? index : best), 0) ]
+				el.style.left = clampX(chosen.left) + 'px'
+				el.style.top = clampY(chosen.top) + 'px'
+			}
+			const radarTipShow = (text, point) => {
+				if (typeof document === 'undefined') return
+				let el = radarTipElement()
+				if (el === null) {
+					el = document.createElement('div')
+					el.id = 'cbv-radar-float-tip'
+					el.className = 'cbv-radar-tip cbv-radar-tip--floating'
+					el.setAttribute('aria-hidden', 'true')
+					el.append(document.createElement('div'), document.createElement('div'))
+					document.body.append(el)
+				}
+				const lines = String(text).split('\n')
+				el.children[0].textContent = lines[0] ?? ''
+				el.children[1].textContent = lines[1] ?? ''
+				el.style.visibility = 'hidden'
+				el.style.left = '0px'
+				el.style.top = '0px'
+				el.style.visibility = 'visible'
+				radarTipPosition(el, point.x, point.y)
+				el.dataset.on = '1'
+			}
+			React.useEffect(() => {
+				if (typeof document === 'undefined') return () => {}
+				const hide = () => radarTipHide()
+				window.addEventListener('scroll', hide, true)
+				return () => {
+					window.removeEventListener('scroll', hide, true)
+					for (const timer of radarTipTimers.current.values()) clearTimeout(timer)
+					radarTipTimers.current.clear()
+					const el = radarTipElement()
+					if (el !== null) el.remove()
+				}
+			}, [])
+			const target = workspace === '' ? '' : memoryStatusUrlOf(workspace)
+			React.useEffect(() => {
+				if (!active || target === '') return () => {}
+				let cancelled = false
+				if (typeof fetch !== 'function') {
+					setSnapshot({ phase: 'error', error: '当前环境没有 fetch' })
+					return () => {}
+				}
+				setSnapshot((current) => (current.phase === 'ready' ? current : { phase: 'loading' }))
+				// 取数**不把失败当空**：HTTP 非 2xx、响应不是 JSON、载荷 `ok:false` 都收敛成
+				// `{ ok: false, reason }`，由渲染那一半分别报「读不到……」；entries 的
+				// 失败绝不再折成空数组（那会把「读不到」画成「还没有」）。
+				// 点过「重读」（`localTick > 0`）之后越过 3 秒取数缓存 —— 失败载荷也会进缓存，重试要真的重发。
+				const loadJson = (url) =>
+					getJsonCached(url, localTick > 0 ? { force: true } : undefined)
+						.then((response) =>
+							response.json().then(
+								(payload) => {
+									const failed = response.ok === false || (payload !== null && typeof payload === 'object' && payload.ok === false)
+									const reason = payload !== null && typeof payload === 'object' && typeof payload.error === 'string' && payload.error !== '' ? payload.error : 'HTTP ' + response.status
+									return { ok: !failed, reason: failed ? reason : '', payload }
+								},
+								() => ({ ok: false, reason: '响应不是 JSON（HTTP ' + response.status + '）', payload: null }),
+							),
+						)
+						.catch((error) => ({ ok: false, reason: '' + error, payload: null }))
+				/** 一处 readings 折成「条目 / 失败原因」：成功但格式不对也算读不到，不画成空。 */
+				const entriesOf = (read) => {
+					const rows = read.ok && read.payload !== null && typeof read.payload === 'object' && Array.isArray(read.payload.entries) ? read.payload.entries : null
+					return rows === null ? { rows: [], error: read.ok ? '返回里没有 entries 数组' : read.reason } : { rows, error: '' }
+				}
+				/**
+				 * 坏行（复核 D2）：后端约定的形状是 `{ path, line, reason }`（task-10），现盘解析器先给
+				 * `{ line, error }` —— 两种都认；响应里没有 `path` 就退回该响应自己的 `path`。
+				 * **字段缺失不报错**：能显示多少显示多少，不把「没有 errors 字段」当成「有 0 行坏行」的反面证据。
+				 */
+				const badLinesOf = (payload, fallbackPath) => {
+					const rows = payload !== null && typeof payload === 'object' && Array.isArray(payload.errors) ? payload.errors : []
+					return rows
+						.map((row) => {
+							if (row === null || typeof row !== 'object') return null
+							const line = Number.isFinite(Number(row.line)) ? Number(row.line) : null
+							const reason = typeof row.reason === 'string' && row.reason !== '' ? row.reason : typeof row.error === 'string' && row.error !== '' ? row.error : ''
+							const file = typeof row.path === 'string' && row.path !== '' ? row.path : typeof fallbackPath === 'string' ? fallbackPath : ''
+							return { path: file, line, reason }
+						})
+						.filter((row) => row !== null)
+				}
+				const badLineMap = new Map()
+				const addBadLines = (rows) => {
+					for (const row of rows) badLineMap.set([row.path, row.line === null ? '' : row.line, row.reason].join('|'), row)
+				}
+				// 条目响应里的 `counts:{active}`（v2：只有 active）：只用于来源 chip 的数字；缺了就不编数。
+				const countsOf = (read) => {
+					const counts = read.ok && read.payload !== null && typeof read.payload === 'object' && read.payload.counts !== null && typeof read.payload.counts === 'object' ? read.payload.counts : null
+					if (counts === null) return null
+					const active = Number.isFinite(Number(counts.active)) ? Math.max(0, Math.floor(Number(counts.active))) : null
+					return active === null ? null : { active }
+				}
+				// v2 只有 active：不传状态档（端点缺省就是 active，传别的会被拒）。
+				Promise.all([loadJson(target), loadJson(memoryEntriesUrlOf(workspace, 'project', '')), loadJson(memoryEntriesUrlOf(workspace, 'user', ''))])
+					.then(async ([statusRead, projectRead, userRead]) => {
+						if (cancelled) return
+						const status = statusRead.ok ? statusRead.payload : null
+						if (status === null || typeof status !== 'object' || status.ok !== true) {
+							setSnapshot((current) => (current.phase === 'ready' ? { phase: 'ready', data: current.data, stale: true, staleReason: statusRead.reason !== '' ? statusRead.reason : status !== null && typeof status.error === 'string' ? status.error : 'HTTP' } : { phase: 'error', error: statusRead.reason !== '' ? statusRead.reason : status !== null && typeof status.error === 'string' ? status.error : '读不到记忆状态' }))
+							return
+						}
+						// 条目来自三个读面（项目 / 用户级 / 每个角色一份）：**每一处失败都单独记下来**，
+						// 不把那一层当「没有条目」；已读到的照常画，读不到的报出来。
+						const project = entriesOf(projectRead)
+						const user = entriesOf(userRead)
+						const projectCounts = countsOf(projectRead)
+						const userCounts = countsOf(userRead)
+						// 角色条目录入列表要能按「角色」来源筛：这里取**全部角色**的条目。
+						const cardRoles = Array.isArray(status.roles) ? status.roles : []
+						// 坏行从四个读面收（status / 项目与用户级 entries / 每个角色）：同一行可能
+						// 在两处响应里都出现，按「路径|行号|原因」去重，只报一次。
+						addBadLines(badLinesOf(status, ''))
+						addBadLines(badLinesOf(status.project, text(status.project?.path ?? '')))
+						addBadLines(badLinesOf(status.user, text(status.user?.path ?? '')))
+						for (const role of cardRoles) addBadLines(badLinesOf(role, text(role.path ?? '')))
+						addBadLines(badLinesOf(projectRead.ok ? projectRead.payload : null, text(projectRead.payload?.path ?? '')))
+						addBadLines(badLinesOf(userRead.ok ? userRead.payload : null, text(userRead.payload?.path ?? '')))
+						const roleSets = await Promise.all(
+							cardRoles.map((role) =>
+								loadJson(memoryEntriesUrlOf(workspace, 'role', text(role.role))).then((read) => {
+									const set = entriesOf(read)
+									addBadLines(badLinesOf(read.ok ? read.payload : null, text(read.payload?.path ?? '')))
+									return {
+										role: text(role.role),
+										entries: set.rows.map((entry) => ({ ...entry, role: text(role.role) })),
+										error: set.error === '' ? '' : '角色 ' + text(role.role) + '：' + set.error,
+										counts: countsOf(read),
+									}
+								}),
+							),
+						)
+						if (cancelled) return
+						const entryErrors = [project.error === '' ? '' : '项目：' + project.error, user.error === '' ? '' : '用户级：' + user.error, ...roleSets.map((set) => set.error)].filter((line) => line !== '')
+						setSnapshot({
+							phase: 'ready',
+							data: {
+								status,
+								entries: [...project.rows.map((entry) => ({ ...entry, scope: 'project' })), ...user.rows.map((entry) => ({ ...entry, scope: 'user' })), ...roleSets.flatMap((set) => set.entries.map((entry) => ({ ...entry, scope: 'role' })))],
+								entriesError: entryErrors.join('；'),
+								entryCounts: {
+									project: projectCounts,
+									user: userCounts,
+									roles: roleSets.map((set) => ({ role: set.role, counts: set.counts })),
+								},
+								badLines: [...badLineMap.values()],
+							},
+						})
+					})
+					.catch((error) => {
+						if (!cancelled) setSnapshot((current) => (current.phase === 'ready' ? { phase: 'ready', data: current.data, stale: true, staleReason: '' + error } : { phase: 'error', error: '' + error }))
+					})
+				return () => { cancelled = true }
+			}, [active, target, workspace, props.reload, localTick])
+
+			// 选择生命周期（人 2026-12-06：没有选择模式）：换筛选与重载都清空选择，但**回执不同**：
+			//   · S8 来源/类型/搜索/角色变化 ⇒ 给一句「筛选已变」notice（人被打断，得知道为什么）；
+			//   · S10 外部重载 / 批量删除的自身 tick ⇒ **静默**清空（没有筛选变化，不该出现误导文案）。
+			React.useEffect(() => {
+				setSelected((current) => (current.length === 0 ? current : []))
+				// 读的是**本次触发 effect 那一帧**的 selected（effect 在清空之后不重跑）。
+				if (selected.length > 0) {
+					setNotice({ tone: 'ok', lines: ['筛选已变，已清空选择。'] })
+					setModeLive('已清空选择')
+				}
+			}, [scopeChip, chip, query, roleFilter])
+			React.useEffect(() => {
+				// 只跳过**批量删除自己触发**的那一次重取（partial 保留的选择要跨过它）；外部重载照常收口。
+				if (keepSelectionOnReloadRef.current === true) {
+					keepSelectionOnReloadRef.current = false
+					return
+				}
+				setSelected((current) => (current.length === 0 ? current : []))
+				// 可见回执不打（没有筛选变化）；读屏单独播报一句，免得「勾着勾着没了」没有任何解释。
+				if (selected.length > 0) setModeLive('已清空选择')
+			}, [localTick, props.reload])
+
+			const data = snapshot.phase === 'ready' ? snapshot.data : null
+			const status = data?.status ?? null
+			const roles = status !== null && Array.isArray(status.roles) ? status.roles : []
+			// 团队均值（设计 memory-role-radar-color-001 §二/§五）：服务端在 `/memory/status` 顶层给 `team`；
+			// 字段缺失与非对象都按不可用处理（老响应不画 S2，图例第二项灰化）。
+			const team = status !== null && status.team !== null && typeof status.team === 'object' && !Array.isArray(status.team) ? status.team : null
+			// 本块会渲染的角色（只画 count>0，人 2026-12-02）—— 卡与图例共用这一份；0 张卡时图例整个不渲染。
+			const tileRoles = roles.filter((role) => Number(role.count ?? role.activeCount ?? 0) > 0)
+			const entries = data !== null && Array.isArray(data.entries) ? data.entries : []
+			// 服务端 counts（`{project,user,roles:[{role,counts}]}`，v2 只见 active）：给来源 chip 一个真数；缺了就不显示数字。
+			const entryCounts = data !== null && data.entryCounts !== null && typeof data.entryCounts === 'object' ? data.entryCounts : null
+			// 读失败与「读到 0 条」是两件事：失败原因非空时列表那一侧印「读不到」，不印空态。
+			const entriesError = data !== null && typeof data.entriesError === 'string' ? data.entriesError : ''
+			// 坏行（复核 D2）：好行照常显示，这里只提示有多少行读不懂；errors 字段缺失时就是空数组。
+			const badLines = data !== null && Array.isArray(data.badLines) ? data.badLines : []
+			// 来源 chip 的数字取服务端 `counts.active`（v2 只有 active），三组数字才能对上
+			// （全部来源 = 项目 + 角色 + 用户级）；缺 counts 时回落已加载行数，不拿缺字段当 0。
+			const scopeCounts = (() => {
+				if (entryCounts === null) return null
+				const valueOf = (counts) => {
+					if (counts === null || counts === undefined || typeof counts !== 'object') return null
+					const active = Number(counts.active)
+					return Number.isFinite(active) ? Math.max(0, Math.floor(active)) : null
+				}
+				const roleRows = Array.isArray(entryCounts.roles) ? entryCounts.roles : []
+				const project = valueOf(entryCounts.project)
+				const user = valueOf(entryCounts.user)
+				// 来源 chip 的数字按「点下去会看到什么」算：点「角色」会保留当前角色卡筛选是既有口径，
+				// 但点「全部来源」会清筛选，所以这里**不按 roleFilter 收窄**（与改动前的加载行数口径一致）。
+				const roles = roleRows.map((row) => valueOf(row.counts))
+				if (project === null || user === null || roles.some((value) => value === null)) return null
+				const sumOf = (values) => values.reduce((total, value) => total + value, 0)
+				return { all: project + user + sumOf(roles), project, role: sumOf(roles), user }
+			})()
+			const SCOPE_CHIPS = [
+				{ key: 'all', label: '全部来源', count: scopeCounts === null ? entries.length : scopeCounts.all },
+				{ key: 'project', label: '项目', count: scopeCounts === null ? entries.filter((entry) => text(entry.scope) === 'project').length : scopeCounts.project },
+				{ key: 'role', label: '角色', count: scopeCounts === null ? entries.filter((entry) => text(entry.scope) === 'role').length : scopeCounts.role },
+				{ key: 'user', label: '用户级', count: scopeCounts === null ? entries.filter((entry) => text(entry.scope) === 'user').length : scopeCounts.user },
+			]
+			// v2 载荷只有 active：没有状态档，「来源 + 角色」筛完就是全部可见条目。
+			const scopeEntries = entries.filter((entry) => scopeChip === 'all' || text(entry.scope) === scopeChip)
+			// 选了具体角色就只留该角色的条目：类型计数、空态、滚动加载都吃这一份。
+			const roleScopedEntries = roleFilter === '' ? scopeEntries : scopeEntries.filter((entry) => text(entry.role) === roleFilter)
+			const needle = query.trim().toLowerCase()
+			const matchesQueryOf = (entry) => needle === '' || [text(entry.text), text(entry.id), text(entry.evidence), Array.isArray(entry.tags) ? entry.tags.join(' ') : text(entry.tags)].join(' ').toLowerCase().indexOf(needle) !== -1
+			const filtered = roleScopedEntries.filter((entry) => (chip === 'all' ? true : text(entry.kind) === chip) && matchesQueryOf(entry))
+			const visibleEntries = filtered.slice(0, shown)
+			// 选择键：`scope:id`（与 `data-memory-select` 同串）；行上的复选框与批量条都只认它。
+			const selectKeyOf = (entry) => text(entry.scope) + ':' + text(entry.id)
+			const selectedSet = new Set(selected)
+			// 已选条目从**已加载行**里回捞（`selected` 只存键，避免拿旧对象冒充当前数据）。
+			const selectedEntries = entries.filter((entry) => selectedSet.has(selectKeyOf(entry)))
+			// 全选 = 当前筛选结果（`filtered`，含还没渲染到首屏的行），不是首屏那 5 条。
+			const allFilteredSelected = filtered.length > 0 && filtered.every((entry) => selectedSet.has(selectKeyOf(entry)))
+			const toggleSelect = (entry) => {
+				const key = selectKeyOf(entry)
+				setSelected((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]))
+			}
+			// S7 边界（复核 O3）：partial 后自身重取若保留的 id 一条都不在已加载行里
+			// （例如被别的会话删掉），选择已空 ⇒ 直接收口，避免「看着勾了几条却一条也点不动」。
+			React.useEffect(() => {
+				if (selected.length === 0 || selectedEntries.length > 0) return
+				setSelected([])
+				setModeLive('已清空选择')
+			}, [selected.length, selectedEntries.length])
+			// 来源 chip：切到项目/用户级时角色筛选重置为「全部角色」；三种切换都重置首屏。
+			const pickScope = (key) => {
+				setScopeChip(key)
+				if (key !== 'role') setRoleFilter('')
+				setShown(5)
+			}
+			// 角色卡点击（人 2026-12-02）：点一张卡 = 只显示该角色并切到「角色」来源；再点同一张 = 取消并
+			// 回到「全部来源」（显示全部数据）。没有独立的角色下拉了。
+			const pickRoleCard = (roleId) => {
+				if (roleFilter === roleId) {
+					setRoleFilter('')
+					setScopeChip('all')
+				} else {
+					setRoleFilter(roleId)
+					setScopeChip('role')
+				}
+				setShown(5)
+			}
+			// 搜索切换同样重置首屏与展开行（窄面板里换一批数据后，行内详情会指向已经不在列表里的行）。
+			const pickQuery = (value) => {
+				setQuery(value)
+				setShown(5)
+			}
+			// 滚动加载（人 2026-12-02）：条目栏自己滚（`.cbv-mem-entries` 是滚动容器），滚到距底
+			// 48px 以内一次追加 5 条，直到 `filtered.length`；不再有「显示更多」按钮，也不跳页。
+			// 切来源 / 切类型时 `setShown(5)` 把这次翻页重置回首屏。
+			const loadMoreOnScroll = (event) => {
+				const node = event === null || event === undefined ? null : event.currentTarget
+				if (node === null || node === undefined) return
+				if (!Number.isFinite(node.scrollTop) || !Number.isFinite(node.scrollHeight) || !Number.isFinite(node.clientHeight)) return
+				if (shown >= filtered.length) return
+				if (node.scrollHeight - node.scrollTop - node.clientHeight > 48) return
+				setShown((value) => Math.min(filtered.length, value + 5))
+			}
+			/**
+			 * 批量硬删除（设计 memory-batch-delete-005 §一 / §二）。
+			 *
+			 * 按 (scope, role) 分组**串行** POST（某组失败即停，已成功的组不再是"没删"）；
+			 * 组内按单次上限 500 分批。选择只摘除**回执确认处理过**的 id（`deleted` / `skipped`）：
+			 * `partial` 时未确认的、以及请求失败 / 未发送的继续留着，人还能看到自己选了哪些、可重试
+			 * （不静默丢选择，也不让人以为删了）。
+			 */
+			const runBatchDelete = async () => {
+				if (deleteBusy || selectedEntries.length === 0 || typeof fetch !== 'function') return
+				// 写端点要 `session`（与 delete 同一条兜底）：拿不到会话时用宿主回的 status.workspace / status.session。
+				const writeWorkspace = workspace !== '' ? workspace : text(data !== null && data.status !== null ? data.status.workspace : '')
+				const writeSession = teamSessionId !== '' ? teamSessionId : text(data !== null && data.status !== null ? data.status.session : '')
+				const url = MEMORY_DELETE_ENDPOINT + paneQueryOf(writeWorkspace, writeSession)
+				const groups = new Map()
+				for (const entry of selectedEntries) {
+					const scope = text(entry.scope)
+					const role = scope === 'role' ? text(entry.role) : ''
+					const groupKey = scope + '\u0000' + role
+					if (!groups.has(groupKey)) groups.set(groupKey, { scope, role, ids: [] })
+					groups.get(groupKey).ids.push(text(entry.id))
+				}
+				setDeleteBusy(true)
+				setNotice(null)
+				const doneKeys = new Set()
+				let deletedTotal = 0
+				const skippedRows = []
+				const warnings = []
+				let partial = false
+				try {
+					for (const group of groups.values()) {
+						for (let offset = 0; offset < group.ids.length; offset += MEMORY_DELETE_MAX_IDS) {
+							const ids = group.ids.slice(offset, offset + MEMORY_DELETE_MAX_IDS)
+							const body = { scope: group.scope, ...(group.scope === 'role' ? { role: group.role } : {}), ids }
+							const response = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) })
+							const payload = await response.json().then((value) => value, () => null)
+							if (payload === null || payload.ok !== true) {
+								throw new Error(payload !== null && typeof payload.error === 'string' ? payload.error : 'HTTP ' + response.status)
+							}
+							// 选择语义（设计 §一「结果」，复核 O4）：只摘除**回执确认处理过**的 id ——
+							// `deleted` 与 `skipped` 都算处理过（skipped 已不在盘上）；`partial` 时既不在
+							// `deleted` 也不在 `skipped` 的 id 说明还没删成，**保留选择**（不静默当成删了）。
+							// 回执缺 `deleted`（老载荷 / 老服务端）时退回「整批已处理」，不把选择卡住。
+							const deletedIds = Array.isArray(payload.deleted) ? payload.deleted : null
+							const skippedIds = Array.isArray(payload.skipped) ? payload.skipped.map((row) => text(row.id)) : []
+							for (const id of deletedIds === null ? ids : deletedIds) doneKeys.add(group.scope + ':' + id)
+							for (const id of skippedIds) doneKeys.add(group.scope + ':' + id)
+							deletedTotal += deletedIds === null ? ids.length : deletedIds.length
+							if (Array.isArray(payload.skipped)) for (const row of payload.skipped) skippedRows.push(row)
+							if (Array.isArray(payload.warnings)) for (const line of payload.warnings) warnings.push(text(line))
+							if (payload.partial === true) partial = true
+						}
+					}
+					// 写动作已落盘 ⇒ 先失效 3 秒取数缓存（写在选择收口之前，读代码时"POST 附近必有失效"）。
+					invalidatePanes()
+					setSelected((current) => current.filter((key) => !doneKeys.has(key)))
+					// 回执没确认处理过的 id（partial / 主文件写失败）仍留在选择里：这次自己的重取别把它清掉。
+					const retainedCount = selectedEntries.filter((entry) => !doneKeys.has(selectKeyOf(entry))).length
+					if (retainedCount > 0) {
+						// S7：部分完成 / 失败保留勾选，焦点回「删除」；保留选择跨过这次自身重取。
+						keepSelectionOnReloadRef.current = true
+						focusFirstAvailable(batchDeleteRef)
+					} else {
+						// S6：成功收口 —— 清空勾选（已无保留项），焦点回第一个类型 chip（入口按钮已撤）。
+						clearSelection(true, true)
+					}
+					setDeleteConfirm(false)
+					setLocalTick((n) => n + 1)
+					const lines = [
+						deletedTotal === 0 ? '没有删除任何条目。' : '已彻底删除 ' + deletedTotal + ' 条（不可恢复）。',
+					]
+					if (skippedRows.length > 0) lines.push('跳过 ' + skippedRows.length + ' 条：' + skippedRows.map((row) => text(row.id) + '（' + text(row.reason) + '）').join('、'))
+					if (partial) lines.push('部分完成：' + (warnings.length === 0 ? '树 / 派生账有未清理项（不可恢复已生效）。' : warnings.join('；')))
+					else if (warnings.length > 0) lines.push('提示：' + warnings.join('；'))
+					// 告诉人还有几条留在选择里（可重试）。
+					if (retainedCount > 0) lines.push('未确认删除的 ' + retainedCount + ' 条保留选择，可重试。')
+					setNotice({ tone: partial || skippedRows.length > 0 ? 'error' : 'ok', lines })
+				} catch (error) {
+					// 失败：已成功的组摘掉，其余（含这一组里没发出去的）保留选择；
+					// 留在选择模式（设计 S7），焦点回「删除」方便重试。
+					setSelected((current) => current.filter((key) => !doneKeys.has(key)))
+					setDeleteConfirm(false)
+					focusFirstAvailable(batchDeleteRef)
+					const reason = error !== null && error !== undefined && typeof error.message === 'string' && error.message !== '' ? error.message : '' + error
+					const lines = ['批量删除失败：' + reason]
+					if (deletedTotal > 0) lines.push('已成功删除 ' + deletedTotal + ' 条；剩余选择保留。')
+					setNotice({ tone: 'error', lines })
+				} finally {
+					setDeleteBusy(false)
+				}
+			}
+			// 批量操作组（人 2026-12-06）：与类型 chips **同排**、右端；**常驻** 已选 N 条 · 全选 · 删除。
+			// 没有「选择」入口、没有「退出」出口（勾选框常显，取消勾选即回到「已选 0 条」）。
+			const batchActions = el(
+				'div',
+				{ className: 'cbv-mem-batch-actions', role: 'group', 'aria-label': '批量选择', 'data-memory-batch': '', 'data-memory-selected': '' + selectedEntries.length },
+				el('span', { className: 'cbv-mem-batch-count', key: 'count', role: 'status', 'aria-live': 'polite', 'data-memory-selected-count': '' + selectedEntries.length }, '已选 ' + selectedEntries.length + ' 条'),
+				el(
+					'button',
+					{
+						className: 'cbv-btn',
+						type: 'button',
+						key: 'select-all',
+						ref: selectAllRef,
+						'data-memory-select-all': '',
+						// 可见文案不带数字（人要求）；读屏拿范围与数量。
+						'aria-label': allFilteredSelected ? '取消全选当前筛选结果' : '全选当前筛选结果（共 ' + filtered.length + ' 条）',
+						disabled: filtered.length === 0,
+						onClick: () => setSelected(allFilteredSelected ? [] : filtered.map(selectKeyOf)),
+					},
+					allFilteredSelected ? '取消全选' : '全选',
+				),
+				el(
+					'button',
+					{
+						className: 'cbv-btn',
+						type: 'button',
+						key: 'batch-delete',
+						ref: batchDeleteRef,
+						'data-memory-batch-delete': '',
+						'aria-label': '批量删除选中的 ' + selectedEntries.length + ' 条记忆',
+						disabled: selectedEntries.length === 0 || deleteBusy,
+						onClick: () => setDeleteConfirm(true),
+					},
+					'删除',
+				),
+			)
+			// 确认浮窗正文（v2 §八）：范围分组（角色带 role 明细）+ **永久删除、不可恢复**；不提供任何恢复途径。
+			const selectedScopeCountOf = (scope) => selectedEntries.filter((entry) => text(entry.scope) === scope).length
+			const selectedRoleCounts = (() => {
+				const counts = new Map()
+				for (const entry of selectedEntries) {
+					if (text(entry.scope) !== 'role') continue
+					const role = text(entry.role) === '' ? '未知角色' : text(entry.role)
+					counts.set(role, (counts.get(role) ?? 0) + 1)
+				}
+				return [...counts.entries()]
+			})()
+			const deleteConfirmLines = [
+				'范围：项目 ' + selectedScopeCountOf('project') + ' 条 / 角色 ' + selectedScopeCountOf('role') + ' 条' + (selectedRoleCounts.length === 0 ? '' : '（' + selectedRoleCounts.map(([role, count]) => role + ' ' + count + ' 条').join('、') + '）') + ' / 用户级 ' + selectedScopeCountOf('user') + ' 条。',
+				'彻底删除后**不可恢复**：不保留副本、不保留历史；确认后无法通过面板或工具找回。',
+			]
+			// H1（复核）：真实布局里 `.cbv-mem-entries` 有时根本不滚（窄档 overflow:visible；宽档前 5 条没
+			// 撑满容器）⇒ 只靠 onScroll 永远出不来第 6 条。列表底部放哨兵，进入视口就追加 5 条，直到
+			// `filtered.length`；首屏不足一屏时哨兵天然可见，会自动补到可滚动/全部。
+			// 拿不到 IntersectionObserver（测试/旧环境）时**不能等用户手动触发**：直接补到全部。
+			React.useEffect(() => {
+				if (filtered.length <= shown) return () => {}
+				const sentinel = sentinelRef.current
+				const Observer = typeof IntersectionObserver === 'function' ? IntersectionObserver : null
+				// 没有 IntersectionObserver（旧环境/离线自检）就等不了滚动：直接补到全部。
+				if (Observer === null) {
+					setShown(filtered.length)
+					return () => {}
+				}
+				const observer = new Observer((rows) => {
+					const hit = (Array.isArray(rows) ? rows : []).some((row) => row !== null && row !== undefined && row.isIntersecting === true)
+					if (hit) setShown((value) => Math.min(filtered.length, value + 5))
+				}, { root: null, rootMargin: '48px 0px', threshold: 0 })
+				// 离屏自检里 ref 不会挂上真实节点（假 React 不处理 ref）；有没有节点都建 observer，
+				// 有节点才 observe —— 真实浏览器 effect 在 DOM 提交后跑，这里一定拿得到哨兵。
+				if (sentinel !== null && sentinel !== undefined) observer.observe(sentinel)
+				return () => { if (typeof observer.disconnect === 'function') observer.disconnect() }
+			}, [filtered.length, shown])
+			const scopeLabelOf = (entry) => (text(entry.scope) === 'user' ? '用户级' : text(entry.scope) === 'role' ? text(entry.role) === '' ? '角色级' : text(entry.role) : '项目级')
+			// kind 的词只在这里翻译一次（界面全中文；载荷里的英文 key 只留给 data-* 与筛选）。
+			const memoryKindWordOf = (kind) => {
+				const key = text(kind)
+				return key === 'fact' ? '事实' : key === 'decision' ? '决定' : key === 'pitfall' ? '坑' : key === 'convention' ? '约定' : key === 'workflow' ? '流程' : key === '' ? '—' : key
+			}
+			const kindClassOf = (kind) => (kind === 'pitfall' ? 'bad' : kind === 'decision' ? 'warn' : kind === 'convention' || kind === 'workflow' ? 'alt' : 'ok')
+			// 坏行的一条：「路径 第 N 行：原因」，缺哪段就少哪段（后端旧/新形状都认，见 `badLinesOf`）。
+			const badLineTextOf = (row) => {
+				const where = [text(row.path), row.line === null || row.line === undefined ? '' : '第 ' + row.line + ' 行'].filter((part) => part !== '').join(' ')
+				return where === '' ? text(row.reason) : text(row.reason) === '' ? where : where + '：' + text(row.reason)
+			}
+			// 「重读」：读失败时唯一的出口 —— 只加 tick，effect 会带 force 重新取数。
+			const rereadButton = (key) => el('button', { className: 'cbv-btn', type: 'button', key, onClick: () => setLocalTick((n) => n + 1) }, '重读')
+
+			// 列表行 / 行内详情（设计 memory-list-detail-004 §二）：列表行只给摘要，点开看全字段；
+			// 一次只展开一行（`expandedId` 单值），`aria-expanded` + `aria-controls` 指向详情块。
+			const dateTextOf = (value) => {
+				const raw = text(value)
+				const matched = /^(\d{4}-\d{2}-\d{2})/.exec(raw)
+				return matched === null ? raw : matched[1]
+			}
+			const numTextOf = (value) => (value === null || value === undefined || value === '' || !Number.isFinite(Number(value)) ? null : '' + Number(value))
+			const tagsTextOf = (tags) => (Array.isArray(tags) ? tags.map((tag) => text(tag)).filter((tag) => tag !== '').join('、') : text(tags))
+			const partsTextOf = (parts) => {
+				if (parts === null || typeof parts !== 'object') return '—'
+				const pieces = ['Q', 'F', 'R', 'C', 'H'].map((key) => (Number.isFinite(Number(parts[key])) ? key + ' ' + Number(parts[key]) : null))
+				return pieces.every((piece) => piece !== null) ? pieces.join(' · ') : '—'
+			}
+			// 系统分：新面 `score` 优先，旧面退回 `entryScore`；前端只显示，不重算。
+			const scoreOf = (entry) => {
+				const raw = entry.score === null || entry.score === undefined || entry.score === '' ? entry.entryScore : entry.score
+				return numTextOf(raw)
+			}
+			const detailRowOf = (label, key, value) =>
+				el('div', { className: 'cbv-mem-detail-row', key },
+					el('span', { className: 'cbv-mem-detail-label', key: 'label' }, label),
+					el('span', { className: 'cbv-mem-detail-value', key: 'value', 'data-memory-detail-field': key }, value),
+				)
+			const entryDetailOf = (entry) => {
+				const id = text(entry.id)
+				const scope = text(entry.scope)
+				const cleanup = entry.cleanup === true
+				const score = scoreOf(entry)
+				return el('div', { className: 'cbv-mem-entry-detail', key: 'detail', id: 'cbv-mem-detail-' + id, 'data-memory-detail': id },
+					detailRowOf('id', 'id', id),
+					detailRowOf('类型', 'kind', memoryKindWordOf(entry.kind)),
+					detailRowOf('作用域', 'scope', scope),
+					scope === 'role' ? detailRowOf('角色', 'role', text(entry.role)) : null,
+					detailRowOf('正文', 'text', text(entry.text)),
+					detailRowOf('来源', 'source', text(entry.source) === '' ? '—' : text(entry.source)),
+					detailRowOf('证据', 'evidence', text(entry.evidence) === '' ? '—' : text(entry.evidence)),
+					detailRowOf('标签', 'tags', tagsTextOf(entry.tags) === '' ? '—' : tagsTextOf(entry.tags)),
+					detailRowOf('置信度', 'confidence', text(entry.confidence) === '' ? '—' : text(entry.confidence)),
+					detailRowOf('创建时间', 'at', text(entry.at) === '' ? '—' : text(entry.at)),
+					text(entry.updatedAt) === '' ? null : detailRowOf('更新时间', 'updatedAt', text(entry.updatedAt)),
+					detailRowOf('系统分', 'score', score === null ? '—' : score),
+					detailRowOf('五分量', 'parts', partsTextOf(entry.parts)),
+					detailRowOf('评分时间', 'scoreAt', text(entry.scoreAt) === '' ? '—' : text(entry.scoreAt)),
+					detailRowOf('可清理', 'cleanup', cleanup ? '可清理' + (text(entry.cleanupReason) === '' ? '' : '：' + text(entry.cleanupReason)) : '—'),
+				)
+			}
+			const entryRow = (entry) => {
+				const id = text(entry.id)
+				const score = scoreOf(entry)
+				const expanded = expandedId === id
+				const selectKey = selectKeyOf(entry)
+				// 命中层的可读名：动作在内容层、读屏靠它知道这一行是什么、现在展开还是收起。
+				const summaryLabel = (expanded ? '收起记忆详情：' : '展开记忆详情：') + memoryKindWordOf(entry.kind) + ' ' + text(entry.text).slice(0, 60)
+				return el(
+					'div',
+					{ className: 'cbv-mem-entry' + (expanded ? ' is-open' : ''), key: id, 'data-memory-row': id, 'data-memory-kind': text(entry.kind), 'data-memory-scope': text(entry.scope) },
+					el('div', { className: 'cbv-mem-entry-head', key: 'head' },
+						// 行首 28px 选择槽**常显**（人 2026-12-06：没有选择模式）：label 可点、复选框常驻；
+						// 它是命中层唯一让开的地方，点勾选只切选择、不展开行（CSS 里 z-index 在命中层之上）。
+						el('label', { className: 'cbv-mem-select-slot', key: 'select' },
+							el('input', {
+								className: 'cbv-mem-select',
+								type: 'checkbox',
+								'data-memory-select': selectKey,
+								'aria-label': '选择记忆 ' + id,
+								checked: selectedSet.has(selectKey),
+								onChange: () => toggleSelect(entry),
+							}),
+						),
+						// 命中层：绝对铺满 head（含左侧 28px），整行可点、手型连续；焦点环也落在它身上。
+						el('button', { className: 'cbv-mem-entry-summary', key: 'summary', type: 'button', 'aria-expanded': expanded ? 'true' : 'false', 'aria-controls': 'cbv-mem-detail-' + id, 'aria-label': summaryLabel, onClick: () => setExpandedId(expanded ? '' : id) }),
+						// 内容层：只负责视觉，`pointer-events:none` 让点击穿到命中层；动作容器自己恢复可点。
+						el('div', { className: 'cbv-mem-entry-content', key: 'content' },
+							el('span', { className: 'cbv-mem-dot cbv-mem-dot--' + kindClassOf(text(entry.kind)), key: 'dot', 'aria-hidden': 'true' }),
+							el('span', { className: 'cbv-mem-entry-main', key: 'main' },
+								el('span', { className: 'cbv-mem-entry-kicker', key: 'kind' }, memoryKindWordOf(entry.kind)),
+								el('span', { className: 'cbv-mem-entry-text', key: 'text' }, text(entry.text)),
+							),
+							el('span', { className: 'cbv-mem-entry-caret', key: 'caret', 'aria-hidden': 'true' }, expanded ? '▾' : '▸'),
+							// meta 行与「项目级」同一行：来源 / 系统分 / 时间（v2 没有复核，也没有行内动作）。
+							el('div', { className: 'cbv-mem-entry-meta', key: 'meta' },
+								el('span', { className: 'cbv-tag cbv-mem-entry-source', key: 'scope' }, scopeLabelOf(entry)),
+								el('span', { className: 'cbv-mem-points', key: 'score' }, '系统 ' + (score === null ? '—' : score)),
+								text(entry.at) === '' ? null : el('span', { className: 'cbv-mem-entry-time', key: 'time' }, dateTextOf(entry.at)),
+							),
+						),
+					),
+					expanded ? entryDetailOf(entry) : null,
+				)
+			}
+
+			// 成熟度雷达的几何（设计 candidate-queue-and-role-maturity §六.3）：100×100 画布、圆心 (50,50)、
+			// 外圈半径 30；五轴顺时针（起点 12 点，θ = −90° + 72°·i）：质量 → 新鲜 → 复用 → 相关 → 人工。
+			const RADAR_RADIUS = 30
+			const RADAR_AXES = [
+				{ key: 'quality', label: '质量' },
+				{ key: 'freshness', label: '新鲜' },
+				{ key: 'reuse', label: '复用' },
+				{ key: 'relevance', label: '相关' },
+				{ key: 'human', label: '人工' },
+			]
+			// 标签锚点取设计 §六.3 的五个坐标：质量中上 / 新鲜右 / 复用中下 / 相关中下 / 人工左。
+			const RADAR_LABEL_ANCHORS = [
+				{ x: '50', y: '7', textAnchor: 'middle' },
+				{ x: '96', y: '36', textAnchor: 'end', dominantBaseline: 'middle' },
+				{ x: '78', y: '88', textAnchor: 'middle' },
+				{ x: '22', y: '88', textAnchor: 'middle' },
+				{ x: '4', y: '36', textAnchor: 'start', dominantBaseline: 'middle' },
+			]
+			// 坐标压到两位小数：避免浮点尾巴让 SVG 属性值抖动（顶点 = 30 × 值 / 100）。
+			const radarCoordOf = (value) => '' + Math.round(value * 100) / 100
+			const radarPointOf = (index, length) => {
+				const angle = (-90 + 72 * index) * (Math.PI / 180)
+				return radarCoordOf(50 + length * Math.cos(angle)) + ',' + radarCoordOf(50 + length * Math.sin(angle))
+			}
+
+			// 雷达 tooltip：**挂在 body 上的 fixed 浮层**（不用原生 title，避免浏览器自身 1–2s 延迟；
+			// 也不放在卡片里，避免被上排/滚动容器裁切）。悬停驻留 300ms 显示，按雷达矩形自动选上/下方并夹在视口内。
+			const radarTipEnterOf = (roleId, text) => (event) => {
+				clearTimeout(radarTipTimers.current.get(roleId))
+				const radar = event.currentTarget
+				const rect = radar !== null && typeof radar.getBoundingClientRect === 'function' ? radar.getBoundingClientRect() : null
+				const point = {
+					x: Number.isFinite(event.clientX) ? event.clientX : rect === null ? 0 : rect.left + rect.width / 2,
+					y: Number.isFinite(event.clientY) ? event.clientY : rect === null ? 0 : rect.top + rect.height / 2,
+				}
+				radarTipPoints.current.set(roleId, point)
+				radarTipTimers.current.set(roleId, setTimeout(() => radarTipShow(text, radarTipPoints.current.get(roleId) ?? point), RADAR_TIP_DELAY_MS))
+			}
+			const radarTipMoveOf = (roleId) => (event) => {
+				if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return
+				const point = { x: event.clientX, y: event.clientY }
+				radarTipPoints.current.set(roleId, point)
+				const el = radarTipElement()
+				if (el !== null && el.dataset.on === '1') radarTipPosition(el, point.x, point.y)
+			}
+			const radarTipLeaveOf = (roleId) => () => {
+				clearTimeout(radarTipTimers.current.get(roleId))
+				radarTipHide()
+			}
+
+			const roleTile = (role, team) => {
+				const roleId = text(role.role)
+				const selected = roleFilter === roleId
+				const sample = role.sample === true
+				const score = sample && Number.isFinite(Number(role.score)) ? Math.max(0, Math.min(100, Number(role.score))) : null
+				// 头像与色档跟「角色」栏同一份数据（`status.roles[].avatar / avatarTone`）；缺了才按 role 稳定回落。
+				const tone = text(role.avatarTone) !== '' ? text(role.avatarTone) : stableToneOf(text(role.role))
+				const tileIcon = text(role.avatar) !== '' ? text(role.avatar) : 'clipboard'
+				// 五维与综合只做 [0,100] 夹取与 NaN→0 防护；权重与分数全在 `maturityOf()`，前端不重算。
+				const radarDimOf = (value) => {
+					const num = Number(value)
+					return value === null || value === undefined || value === '' || !Number.isFinite(num) ? 0 : Math.max(0, Math.min(100, num))
+				}
+				const radarDims = RADAR_AXES.map((axis) => ({ key: axis.key, label: axis.label, value: radarDimOf(role[axis.key]) }))
+				// 样本不足（活跃条目 < 3）：轴与网格照画，不画多边形与描点；数值只进 title/aria。
+				const radarZeroed = sample && radarDims.every((dim) => dim.value === 0)
+				const radarDimTextOf = (joiner) => radarDims.map((dim) => dim.label + ' ' + dim.value).join(joiner)
+				// 团队均值只渲染、不重算（口径在服务端 `teamMeanDimsOf`）；`null` 时给一句原因，图例第二项同步灰化。
+				const teamDims = team === null ? null : RADAR_AXES.map((axis) => ({ key: axis.key, label: axis.label, value: radarDimOf(team[axis.key]) }))
+				const teamText = teamDims === null ? '团队均值：可评级角色不足 2 个' : '团队均值：' + teamDims.map((dim) => dim.label + ' ' + dim.value).join('、')
+				const radarTotalText = '综合 ' + (score === null ? '—' : score)
+				// 三态同序（设计 §五）：五维 → 综合 → 团队均值 → 原因；title 段间 ` · `、aria 段间全角逗号，
+				// 团队串内用 `、`，原因仍直接跟在末尾（全角括号），既有分隔符不变。
+				// 人要求（2026-12-04）：tooltip 分两行——第一行本角色五维 + 综合，第二行团队均值（原因仍跟末尾）。
+				// tooltip 格式（人 2026-12-04）：第一行「本角色：五维 · 综合」，第二行「均值：团队五维」。
+				const radarTitle = '本角色：' + radarDimTextOf(' · ') + ' · ' + radarTotalText + '\n均值：' + (teamDims === null ? '可评级角色不足 2 个' : teamDims.map((dim) => dim.label + ' ' + dim.value).join('、')) + (sample ? '' : '（样本不足，活跃条目少于 3 条，暂不评级）')
+				const tileAria = (selected ? '取消' : '') + '按角色筛选：' + roleId + '；' + radarDimTextOf('，') + '，' + radarTotalText + '，' + teamText + (sample ? '' : '（样本不足，活跃条目少于 3 条，暂不评级）')
+				const radarLabelPropsOf = (index) => RADAR_LABEL_ANCHORS[index] ?? RADAR_LABEL_ANCHORS[0]
+				return el(
+					'button',
+					{ className: 'cbv-mem-tile' + (selected ? ' is-on' : ''), key: roleId, type: 'button', 'data-memory-card': roleId, 'aria-pressed': selected ? 'true' : 'false', 'aria-label': tileAria, onClick: () => pickRoleCard(roleId) },
+					// 修订 R3：main + 雷达包进 inner（button 自身是 query container，视觉与两列布局在 inner 上）；结构变化不改 aria/点击/文案。
+					el(
+						'div',
+						{ className: 'cbv-mem-tile-inner', key: 'inner' },
+						// 左列三行包进 main（flex 两栏：main 吃剩余宽度、雷达固定 100px 在右）；结构变化不改 aria/点击/文案。
+						el(
+							'div',
+							{ className: 'cbv-mem-tile-main', key: 'main' },
+							el(
+								'div',
+								{ className: 'cbv-mem-tile-top', key: 'top' },
+								el('span', { className: 'cbv-mem-tile-avatar cbv-mp-avatar--' + tone, key: 'av', 'aria-hidden': 'true', 'data-memory-avatar': tileIcon }, avatarIconOf(tileIcon)),
+								el('span', { className: 'cbv-mem-tile-name', key: 'name' }, text(role.role)),
+							),
+							el(
+								'div',
+								{ className: 'cbv-mem-tile-score', key: 'score' },
+								el('span', { className: 'cbv-mem-tile-score-label', key: 'cap' }, '综合'),
+								el('b', { key: 'num' }, score === null ? '—' : '' + score),
+								// 人要求：只显示等级标签（可传授 / 已验证 …），不显示 M1–M4 前缀；level 仍留在服务端数据里。
+								el('span', { className: 'cbv-mem-tile-chip', key: 'label' }, sample ? text(role.label) : '样本不足'),
+							),
+							el(
+								'div',
+								{ className: 'cbv-mem-tile-sub', key: 'sub' },
+								// 两项统一「主题词 + 数值 + 单位」，组间由 CSS 的 span+span::before 打「·」：
+								// ① 数量（该角色记忆条数）② 质量（条目系统均分，0–5 制，斜杠两侧不留空格）。
+								el('span', { key: 'count' }, '记忆 ', el('b', { key: 'count-num' }, text(role.count ?? role.activeCount ?? 0)), ' 条'),
+								el('span', { key: 'rating' }, '系统分 ', el('b', { key: 'rating-num' }, sample ? text(role.avgRating) + '/5' : '—')),
+							),
+						),
+						// 人要求（2026-12-04）：tooltip 只挂雷达、悬停满 0.3s 才出现（整卡不再挂 title）；点击/回车/空格仍由整卡按钮承接。
+						el(
+							'div',
+							{ className: 'cbv-mem-tile-radar', key: 'radar', 'data-memory-radar': roleId, onMouseEnter: radarTipEnterOf(roleId, radarTitle), onMouseMove: radarTipMoveOf(roleId), onMouseLeave: radarTipLeaveOf(roleId) },
+							el(
+								'svg',
+								{ className: 'cbv-mem-tile-radar-svg', viewBox: '0 0 100 100', width: '100', height: '100', 'aria-hidden': 'true', focusable: 'false', key: 'svg' },
+								...[7.5, 15, 22.5, 30].map((length) => el('polygon', { className: 'cbv-radar-grid', points: RADAR_AXES.map((axis, index) => radarPointOf(index, length)).join(' '), key: 'grid-' + length })),
+								...RADAR_AXES.map((axis, index) => {
+									const outer = radarPointOf(index, RADAR_RADIUS).split(',')
+									return el('line', { className: 'cbv-radar-axis', x1: '50', y1: '50', x2: outer[0], y2: outer[1], key: 'axis-' + index })
+								}),
+								// 绘制顺序（设计 §二，唯一序列）：网格 → 轴 → S2 团队（team 非空就画，样本不足卡也画）
+								// → S1 本角色（有样本且非全 0）→ S1 五个顶点 → 全 0 圆心点 → 轴标签。
+								teamDims === null ? null : el('polygon', { className: 'cbv-radar-team', 'data-radar-series': 'team', points: teamDims.map((dim, index) => radarPointOf(index, (RADAR_RADIUS * dim.value) / 100)).join(' '), key: 'team' }),
+								sample && !radarZeroed ? el('polygon', { className: 'cbv-radar-shape', 'data-radar-series': 'role', points: radarDims.map((dim, index) => radarPointOf(index, (RADAR_RADIUS * dim.value) / 100)).join(' '), key: 'shape' }) : null,
+								sample && !radarZeroed
+									? radarDims.map((dim, index) => {
+										const point = radarPointOf(index, (RADAR_RADIUS * dim.value) / 100).split(',')
+										return el('circle', { className: 'cbv-radar-dot', cx: point[0], cy: point[1], r: '1.4', 'data-radar-dim': dim.key, key: 'dot-' + dim.key })
+									})
+									: null,
+								radarZeroed ? el('circle', { className: 'cbv-radar-zero', cx: '50', cy: '50', r: '2', key: 'zero' }) : null,
+								radarDims.map((dim, index) => el('text', { className: 'cbv-radar-label', ...radarLabelPropsOf(index), 'data-radar-axis': dim.key, 'data-radar-value': '' + dim.value, key: 'label-' + dim.key }, dim.label)),
+							),
+						),
+					),
+				)
+			}
+
+			const body = snapshot.phase === 'error'
+				? el('div', { className: 'cbv-mem-error', key: 'error' },
+					'读不到记忆：' + text(snapshot.error),
+					el('button', { className: 'cbv-btn', type: 'button', onClick: () => setLocalTick((n) => n + 1) }, '重读'),
+				)
+				: showSkeleton && data === null
+					? el('div', { className: 'cbv-mem-empty', key: 'loading' }, '正在读取记忆…')
+					: el('div', { className: 'cbv-mem-body', key: 'ready' },
+						// 人要求：只画**当前有记忆条目的角色**（count>0），不再固定前 4 张 —— 否则第 5 个有记忆的角色点不到。
+						el('div', { className: 'cbv-mem-tiles', key: 'tiles' }, tileRoles.map((role) => roleTile(role, team))),
+						badLines.length === 0
+							? null
+							: el('div', { className: 'cbv-mem-error cbv-mem-badlines', key: 'badlines', role: 'alert', 'data-memory-badlines': '' + badLines.length },
+								el('div', { key: 'count' }, '有 ' + badLines.length + ' 行读不懂；先修文件再重读，好行照常显示。'),
+								...badLines.slice(0, 5).map((row, index) => el('div', { key: 'bad-' + index }, badLineTextOf(row))),
+								badLines.length > 5 ? el('div', { key: 'more' }, '…还有 ' + (badLines.length - 5) + ' 行') : null,
+							),
+						el('div', { className: 'cbv-mem-kindbar', key: 'kindbar' },
+							// 全选复选框（人 2026-12-06 12:07：「全部类型」左边加复选框，勾选可全选）：
+							// 与行首 28px 选择槽同宽同左缘，勾上 = 选中当前筛选结果（与右侧「全选」文字按钮同一状态源）。
+							el('label', { className: 'cbv-mem-allbox', key: 'allbox' },
+								el('input', {
+									className: 'cbv-mem-select',
+									type: 'checkbox',
+									'data-memory-select-all-box': '',
+									'aria-label': allFilteredSelected ? '取消全选当前筛选结果' : '全选当前筛选结果（共 ' + filtered.length + ' 条）',
+									checked: allFilteredSelected,
+									disabled: filtered.length === 0,
+									onChange: () => setSelected(allFilteredSelected ? [] : filtered.map(selectKeyOf)),
+								}),
+							),
+							// 类型 chips wrapper 承担 role=group / aria-label / data 钩子（既有测试的定位点不变）。
+							el('div', { className: 'cbv-mem-chips cbv-mem-kindchips', key: 'chips', role: 'group', 'aria-label': '按类型筛选记忆', 'data-memory-kind-filters': '' },
+								[
+								{ key: 'all', label: '全部类型' },
+								{ key: 'fact', label: '事实' },
+								{ key: 'decision', label: '决定' },
+								{ key: 'pitfall', label: '坑' },
+								{ key: 'convention', label: '约定' },
+								{ key: 'workflow', label: '流程' },
+							].map((item) => {
+								const count = item.key === 'all' ? roleScopedEntries.length : roleScopedEntries.filter((entry) => text(entry.kind) === item.key).length
+								return el('button', { className: 'cbv-mem-kindchip' + (chip === item.key ? ' is-on' : ''), key: item.key, ref: item.key === 'all' ? firstKindChipRef : undefined, type: 'button', 'aria-pressed': chip === item.key ? 'true' : 'false', 'data-memory-kind-chip': item.key, onClick: () => { setChip((current) => current === item.key && item.key !== 'all' ? 'all' : item.key); setShown(5) } }, item.label + ' ' + count)
+								}),
+							),
+							// 操作组与 chips 同排（类型栏右端），不另起一行、不再有独立全宽批量条。
+							batchActions,
+						),
+						el('div', { className: 'cbv-mem-layout', key: 'layout' },
+							el('div', { className: 'cbv-mem-entries', key: 'entries', tabIndex: 0, 'aria-label': '记忆条目列表（滚到底自动加载更多）', onScroll: loadMoreOnScroll },
+								entriesError === ''
+									? null
+									: el(
+										'div',
+										{ className: 'cbv-mem-error', key: 'entries-error', 'data-memory-entries-error': entries.length === 0 ? 'empty' : 'partial' },
+										(entries.length === 0 ? '读不到记忆条目：' : '部分记忆条目读不到：') + entriesError,
+										rereadButton('entries-reread'),
+									),
+								(entriesError === '' || entries.length > 0) && (visibleEntries.length === 0
+									? el('div', { className: 'cbv-mem-empty', key: 'empty' }, entries.length === 0 ? '没有可显示的条目。' : '没有匹配的条目。')
+									: visibleEntries.map((entry) => entryRow(entry))),
+								// 哨兵本身不可见；追加条数用 aria-live 公告（M3：读屏用户也能知道加载了更多）。
+								el('div', { className: 'cbv-mem-sentinel', key: 'sentinel', ref: sentinelRef, 'data-memory-sentinel': '', 'aria-hidden': 'true' }),
+								el('span', { className: 'cbv-mem-live', key: 'live', role: 'status', 'aria-live': 'polite', 'data-memory-live': '' }, '已显示 ' + visibleEntries.length + ' / ' + filtered.length + ' 条'),
+							),
+						),
+					)
+			const onRootKeyDownOf = (event) => {
+				// Esc = 清空选择（人 2026-12-06：没有选择模式，所以不是「退出」而是「取消勾选」）；
+				// 没有选择时什么都不做。弹窗打开时由 `useModalA11y` 接管（这里不抢）；
+				// 搜索框内的 Esc 只清搜索（它自己 preventDefault/stopPropagation，这里再按目标兜底忽略）。
+				if (deleteConfirm === true) return
+				if (event === null || event === undefined || event.key !== 'Escape') return
+				if (event.defaultPrevented === true) return
+				const target = event.target
+				if (target !== null && target !== undefined && typeof target === 'object') {
+					const fromSearch = (typeof target.hasAttribute === 'function' && target.hasAttribute('data-memory-search') === true) || (typeof target.closest === 'function' && target.closest('[data-memory-search]') !== null)
+					if (fromSearch) return
+				}
+				if (selected.length === 0) return
+				if (typeof event.preventDefault === 'function') event.preventDefault()
+				clearSelection(true, true)
+			}
+			return el('div', { className: 'cbv-view cbv-mp cbv-mp--pane cbv-mem', 'data-memory-mark': 'memory-panel', 'data-memory-phase': snapshot.phase, onKeyDown: onRootKeyDownOf },
+				// 人要求（2026-12-02）：记忆的分割线与其他模块一致 —— 用共用的筛选行骨架（上下两条发丝线）。
+				el('div', { className: 'cbv-flt-bar cbv-mem-toolbar', key: 'head' },
+					// 搜索（正文 / id / 证据 / 标签）：沿用各页统一靠左的搜索框（`.cbv-flt-bar>.cbv-flt-search{order:-1}`）。
+					el('input', { className: 'cbv-input cbv-flt-search', key: 'query', type: 'search', value: query, placeholder: '搜索：正文 / id / 证据 / 标签…', 'aria-label': '搜索记忆条目', 'data-memory-search': '', onInput: (event) => pickQuery(event.target.value), onKeyDown: (event) => {
+							if (event.key !== 'Escape') return
+							// 搜索框里的 Esc **只清搜索**：先消费按键，别让根节点的「退出选择模式」接手、
+							// 也不要把焦点从输入框挪走；清空后由查询变化 effect 走 S8（退出 + notice，B1）。
+							if (typeof event.preventDefault === 'function') event.preventDefault()
+							if (typeof event.stopPropagation === 'function') event.stopPropagation()
+							pickQuery('')
+							if (typeof event.currentTarget?.focus === 'function') event.currentTarget.focus()
+						} }),
+					el('div', { className: 'cbv-mem-chips', role: 'group', 'aria-label': '按来源筛选记忆' },
+						SCOPE_CHIPS.map((item) => el('button', { className: 'cbv-mem-kindchip' + (scopeChip === item.key ? ' is-on' : ''), key: 's-' + item.key, type: 'button', 'aria-pressed': scopeChip === item.key ? 'true' : 'false', 'data-memory-scope-chip': item.key, onClick: () => pickScope(item.key) }, item.label + ' ' + item.count)),
+					),
+					notice === null ? null : el('div', { className: 'cbv-mem-stats', role: notice.tone === 'error' ? 'alert' : 'status', 'data-memory-notice': notice.tone }, notice.lines.map((line, index) => el('span', { key: index }, line))),
+					// 图例（设计 §五，人批准位置）：来源 chips 与 notice 之后，`margin-left:auto` 靠右；
+					// 0 张卡整个不渲染；团队不可用时第二项灰化，且 title 与图例组 aria-label 给出文字等价。
+					tileRoles.length === 0 ? null : el('div', { className: 'cbv-mem-legend', key: 'legend', role: 'group', 'data-memory-legend': '', 'aria-label': '雷达图图例：实线为本角色，虚线为团队均值' + (team === null ? '（当前不可用，可评级角色不足 2 个）' : '') },
+						el('span', { className: 'cbv-mem-legend-item', 'data-legend-series': 'role' },
+							el('i', { className: 'cbv-mem-legend-swatch--role', 'aria-hidden': 'true' }),
+							'本角色',
+						),
+						el('span', { className: 'cbv-mem-legend-item' + (team === null ? ' is-off' : ''), 'data-legend-series': 'team', 'data-team-available': team === null ? 'false' : 'true', title: team === null ? '可评级角色不足 2 个' : '团队均值：可评级角色按维度取平均' },
+							el('i', { className: 'cbv-mem-legend-swatch--team', 'aria-hidden': 'true' }),
+							'团队均值',
+						),
+					),
+				),
+				el('div', { className: 'cbv-scroll', key: 'scroll', onScroll: loadMoreOnScroll }, body),
+				// 模式进入 / 退出的读屏公告（视觉隐藏；只在切换时更新这一句，不逐行刷屏）。
+				el('span', { className: 'cbv-mem-live', key: 'mode-live', role: 'status', 'aria-live': 'polite', 'data-memory-mode-live': '' }, modeLive),
+				// 批量删除确认（设计 §一）：复用通用确认浮窗（danger），默认焦点在「取消」；
+				// **在 onConfirm 之前不发任何请求** —— 打开弹窗只是把范围摆清楚。
+				el(ConfirmDialog, {
+					open: deleteConfirm,
+					slot: 'memory-batch-delete',
+					title: '删除 ' + selectedEntries.length + ' 条记忆？',
+					lines: deleteConfirm ? deleteConfirmLines : [],
+					confirmLabel: '确认删除',
+					busyLabel: '删除中…',
+					danger: true,
+					busy: deleteBusy,
+					onConfirm: () => { void runBatchDelete() },
+					onCancel: () => {
+						if (deleteBusy) return
+						setDeleteConfirm(false)
+					},
+				}),
+			)
+		}
+
+		// ── 任务包（v1）在卡上的读法：**前端不解析 description** ─────────────────────
+		/**
+		 * 一条原生任务行上的任务包读数。
+		 *
+		 * 数据**只认** `/team-tasks` 载荷里的 `package` 那一格（host 用 `lib/task-package.js` 的
+		 * `readTaskPackage` 解析，与写前校验同一份判据）。三档，少一档就会把"没有"与"读不到"混掉：
+		 *   · `unavailable` —— 载荷没有这一格（老宿主 / 端点还没扩）：如实说"载荷未提供"，**不冒充缺失**；
+		 *   · `missing` —— 有这一格且 `packageMissing === true`：缺块 / 坏块 / 字段不合规，原因在 errors / warnings；
+		 *   · `ok` —— 包可解析且合字段形状。
+		 * @param row - 原生任务行（`/team-tasks` 的 `rows[]`）。
+		 * @returns `{ state, package, errors, warnings }`。
+		 */
+		const taskPackageOf = (row) => {
+			const box = row === null || row === undefined ? undefined : row.package
+			if (box === null || box === undefined || typeof box !== 'object') {
+				return { state: 'unavailable', package: null, errors: [], warnings: [] }
+			}
+			const stringsOf = (list) => (Array.isArray(list) ? list.filter((item) => typeof item === 'string' && item.trim() !== '') : [])
+			const errors = stringsOf(box.errors)
+			const warnings = stringsOf(box.warnings)
+			const value = box.package
+			if (box.packageMissing === true || value === null || value === undefined || typeof value !== 'object') {
+				return { state: 'missing', package: null, errors, warnings }
+			}
+			return { state: 'ok', package: value, errors, warnings }
+		}
+
+		/**
+		 * 优先级徽标：只给 P0 / P1 上色（P2 / P3 中性，与筛选 chip 同一套色板）。
+		 * @param value - 任务包的 `priority`（不在取值域里就印不出来，返回 null）。
+		 * @param key - React key。
+		 * @returns 节点或 null。
+		 */
+		const priorityChipOf = (value, key) => {
+			const priority = text(value).trim()
+			if (priority !== 'P0' && priority !== 'P1' && priority !== 'P2' && priority !== 'P3') return null
+			return el('span', { className: 'cbv-chip' + (priority === 'P0' ? ' cbv-chip--p0' : priority === 'P1' ? ' cbv-chip--p1' : ''), key, 'data-tt-priority': priority }, priority)
+		}
+
+		/**
+		 * 折叠卡上的任务包徽标：**只回答"有没有包、几件必填格"**（细节点开浮窗看）。
+		 * 缺包是**告警**（虚线琥珀）；载荷没给是**中性说明** —— 不能把"读不到"画成"没有"。
+		 * @param info - `taskPackageOf` 的结论。
+		 * @returns 节点数组（顺序：优先级 → 包状态）。
+		 */
+		const packageChipsOf = (info) => {
+			if (info.state === 'unavailable') {
+				return [el('span', { className: 'cbv-chip', key: 'pkg', 'data-tt-package': 'unavailable' }, '任务包：载荷未提供')]
+			}
+			if (info.state === 'missing') {
+				return [el('span', { className: 'cbv-chip cbv-chip--exception', key: 'pkg', 'data-tt-package': 'missing' }, '任务包缺失')]
+			}
+			const pkg = info.package;
+			const acceptance = Array.isArray(pkg.acceptance) ? pkg.acceptance.filter((item) => typeof item === 'string' && item.trim() !== '') : []
+			return [
+				priorityChipOf(pkg.priority, 'prio'),
+				el('span', { className: 'cbv-chip', key: 'pkg', 'data-tt-package': 'ok' }, '验收 ' + acceptance.length + ' 条'),
+			].filter((node) => node !== null)
+		}
+
+		/**
+		 * 浮窗里的任务包全文：优先级 / 验收（条数 + 每一条）/ 产物（形态 + 落点）/ 证据 / 复核。
+		 *
+		 * 这里**只读渲染**：不判合规、不补字段 —— 判定在 host 那一侧的任务包解析器里（同一份判据）。
+		 * 缺包与"载荷未提供"各说各的：前者给可读原因与补法，后者明说这一格还没上（读不到 ≠ 没有）。
+		 * @param info - `taskPackageOf` 的结论。
+		 * @param key - React key。
+		 * @returns 节点（一块）。
+		 */
+		const packageDetailOf = (info, key) => {
+			if (info.state === 'unavailable') {
+				return el('div', { className: 'cbv-block', key, 'data-tt-package-detail': 'unavailable' }, '任务包：载荷未提供（这一格由 `/team-tasks` 端点给；读不到 ≠ 没有任务包）')
+			}
+			if (info.state === 'missing') {
+				const reason = [...info.errors, ...info.warnings]
+				return el(
+					'div',
+					{ className: 'cbv-block cbv-package-missing', key, 'data-tt-package-detail': 'missing' },
+					el('div', { key: 'title', style: { fontWeight: 600 } }, '任务包缺失'),
+					reason.length === 0
+						? el('div', { key: 'why' }, '描述里没有可解析的 `team-task:v1` 块。')
+						: reason.map((line, index) => el('div', { key: 'why' + index }, '· ' + line)),
+					el('div', { key: 'how', className: 'cbv-sub' }, '补法：用 board_task edit 补 `<!-- team-task:v1 {…} -->` 块；缺包不挡任务本身。'),
+				)
+			}
+			const pkg = info.package
+			const acceptance = Array.isArray(pkg.acceptance) ? pkg.acceptance.filter((item) => typeof item === 'string' && item.trim() !== '') : []
+			const artifact = pkg.artifact !== null && typeof pkg.artifact === 'object' ? pkg.artifact : {}
+			const form = text(artifact.form).trim()
+			const paths = Array.isArray(artifact.paths) ? artifact.paths.filter((item) => typeof item === 'string' && item.trim() !== '') : []
+			const review = text(pkg.review).trim()
+			const lines = [
+				'优先级：' + (text(pkg.priority).trim() === '' ? '未写' : text(pkg.priority).trim()),
+				'验收（' + acceptance.length + ' 条）：',
+				...(acceptance.length === 0 ? ['- 未写'] : acceptance.map((item) => '- ' + item)),
+				'产物：' + (form === '' ? '未写' : form) + (paths.length === 0 ? '（无落点）' : '：' + paths.join('、')),
+				'证据：' + (text(pkg.evidence).trim() === '' ? '未写' : text(pkg.evidence).trim()),
+				'复核：' + (review === '' ? '未写（推荐项）' : review === 'none' ? 'none（不要求独立复核）' : review),
+			]
+			if (info.warnings.length > 0) lines.push('告警：', ...info.warnings.map((line) => '- ' + line))
+			return el('div', { className: 'cbv-block cbv-md', key, 'data-tt-package-detail': 'ok' }, markdownNodes(lines.join('\n'), key))
+		}
+
+		/**
+		 * 「任务看板」块：**只有一档** —— 本会话 Agent Teams 的共享任务板（原生三栏）。
+		 *
+		 * 这一块从前有两个来源（本插件那份工作区看板 + 原生任务板），界面上靠"来源分档"切；
+		 * 本插件那份看板文件**没有写入者了**（任务在原生那本账上），所以分档与那一档的视图
+		 * （按 `phase` 的里程碑视图）都已撤掉 —— 留一半会让人以为"板子是空的"。
+		 * **本文件不发明映射表**：原生是 `pending / in_progress / completed`，面板照它的三档画，
+		 * 不把 `in_progress` 折成我们的"待验收"。
+		 *
+		 * 筛选**只从原生给的字段里选档**（可认领 / 被阻塞 / 有依赖 / 写盘面重叠 + 一栏搜索）。
+		 * 「被阻塞」与「有依赖」是**两件事**（人的口径）：有依赖是事实（`blockedBy` 非空，完成也在），
+		 * 被阻塞是状态（依赖没完成）；原生只给 `ready`、没有 blocked 字段 ⇒ 用同一份原生字段推一次，
+		 * 判定只住 `dependencyBlockedOf` 一处（见 09-words）。原生没有优先级与时间字段 ⇒ 卡上印不出来。
+		 *
+		 * 这一档**只读**：认领 / 完成 / 改依赖 / 改归属都是 `team_task_*` 那套会话工具的活
+		 * （CAS + 授权 + 留痕的完整事务），面板只把**同一份视图**摆出来。
+		 * @param props - 与其余块一样：`sessions` / `slots` / `reload`（面板的重读计数）。
+		 */
+		function TaskBoardView(props) {
+			const active = props.active !== false
+			const store = props.sessions === undefined ? null : typeof props.sessions === 'function' ? props.sessions() : props.sessions
+			const workspace = useCurrentWorkspace(store)
+			const sessionId = useCurrentSessionId(store)
+			// 团队任务按**根会话**取（子智能体对话里点开面板也要看得到领队那一份）。
+			const teamSessionId = teamSessionIdOf(store, sessionId)
+			const [team, setTeam] = React.useState({ phase: 'loading' })
+			// 协作读数（可选）：拿不到就不显示那一行，不占位、不报错（它是辅助信息，不挡板面）。
+			const [collab, setCollab] = React.useState({ phase: 'loading' })
+			// 本块自己的重读计数（错误态那枚「重读」用它；面板的 `props.reload` 仍是主触发）。
+			const [localTick, setLocalTick] = React.useState(0)
+			// 这一块的筛选：分档 chip（可认领 / 被阻塞 / 有依赖 / 写盘面重叠）+ 搜索（编号 / 主题 / owner / 依赖 / 写盘面）。
+			// 任务过十条时，"先干哪条"要在这一屏上看出来 —— 肉眼看三栏不是筛选。
+			const [stage, setStage] = React.useState('all')
+			const [query, setQuery] = React.useState('')
+			const showSkeleton = useSkeletonVisible(team.phase === 'loading')
+
+			// 详情浮窗：`null` = 关着；否则 `{ id }`（**存 id 不存行** —— 重取之后浮窗里那份不会变成旧快照）。
+			const [detail, setDetail] = React.useState(null)
+			// 翻页要在 keydown 回调里读"当前这一份"，用 ref 承载（与 `LedgerView` 同一条做法）。
+			const navRef = React.useRef({ ordered: [], index: -1 })
+			// 键盘（← → **切换分栏**、Esc 关）与打开后聚焦走共用那一份；两个按钮仍在栏内翻。
+			const modalRef = useDetailModal(detail, () => setDetail(null), (offset) => step(offset), (offset) => columnStep(offset))
+
+			React.useEffect(() => {
+				if (!active) return () => {}
+				let cancelled = false
+				if (typeof fetch !== 'function') {
+					setTeam({ phase: 'error', error: '当前环境没有 fetch' })
+					return () => {}
+				}
+				getJsonCached(teamTasksUrlOf(workspace, teamSessionId))
+					.then((response) => response.json().then((payload) => ({ response, payload }), () => ({ response, payload: null })))
+					.then(({ response, payload }) => {
+						if (cancelled) return
+						if (payload === null) {
+							setTeam((current) => (current.phase === 'ready' ? { phase: 'ready', data: current.data, stale: true } : { phase: 'error', error: 'HTTP ' + response.status + '：响应不是 JSON' }))
+							return
+						}
+						// 这一条端点**永远 200**（团队那半边读不到也算正常答），所以这里只认 `ok`。
+						if (payload.ok === true) {
+							setTeam({ phase: 'ready', data: payload })
+							return
+						}
+						setTeam((current) => (current.phase === 'ready' ? { phase: 'ready', data: current.data, stale: true } : { phase: 'error', error: typeof payload.error === 'string' ? payload.error : 'HTTP ' + response.status }))
+					})
+					.catch((error) => {
+						if (cancelled) return
+						setTeam((current) => (current.phase === 'ready' ? { phase: 'ready', data: current.data, stale: true } : { phase: 'error', error: '' + error }))
+					})
+				return () => {
+					cancelled = true
+				}
+			}, [props.reload, localTick, workspace, sessionId, active])
+
+			// 协作读数：与任务板并行取；失败静默（辅助信息，不挡板面）。
+			React.useEffect(() => {
+				if (!active) return () => {}
+				let cancelled = false
+				if (typeof fetch !== 'function') return () => {}
+				getJsonCached(collabUrlOf(workspace, teamSessionId))
+					.then((response) => response.json().then((payload) => payload, () => null))
+					.then((payload) => {
+						if (cancelled) return
+						if (payload === null || payload.ok !== true) {
+							setCollab({ phase: 'error' })
+							return
+						}
+						setCollab({ phase: 'ready', data: payload })
+					})
+					.catch(() => {
+						if (!cancelled) setCollab({ phase: 'error' })
+					})
+				return () => {
+					cancelled = true
+				}
+			}, [props.reload, workspace, teamSessionId, active])
+
+			// 本插件看板已撤（`.ops/board.json` 无写入者）：不再发无人消费的请求，也不再算只给已撤视图用的 `phaseSpec`。
+
+			const teamData = team.phase === 'ready' ? team.data : null
+			const teamRows = teamData !== null && Array.isArray(teamData.rows) ? teamData.rows : []
+			const teamAvailable = teamData !== null && teamData.available === true
+			const teamReason = teamData !== null && typeof teamData.reason === 'string' ? teamData.reason : team.phase === 'error' ? team.error : ''
+			const teamWarnings = teamData !== null && Array.isArray(teamData.warnings) ? teamData.warnings : []
+			// 原生按条数截断过的字段（载荷 `truncations`）：卡上逐条印"只列了前 N 条（共 M 条）"。
+			const teamTruncations = teamData !== null && Array.isArray(teamData.truncations) ? teamData.truncations : []
+			// 任务与成员只在原生 Agent Teams 一档；不再有"两个来源"，旧里程碑档已无写入者。
+			const source = 'team'
+
+			const stageSpec = TEAM_TASK_STAGES.find((item) => item.key === stage) ?? TEAM_TASK_STAGES[0]
+			const needle = query.trim().toLowerCase()
+			// 「被阻塞」要拿**同一份载荷里其他任务的状态**才能推（原生没有 blocked 字段）——
+			// 这张表就是那份索引；不在表里的依赖按"没完成"算（见 `dependencyBlockedOf`）。
+			const taskStatusById = new Map(teamRows.map((row) => [text(row.id), text(row.status)]))
+			// 分档与搜索**都只看原生给的那几个字段**（不自己算"可认领"：`ready` 是原生算的）。
+			const visibleRows = teamRows.filter(
+				(row) => stageSpec.match(row, taskStatusById) && (needle === '' || haystackOf(row).indexOf(needle) !== -1),
+			)
+			const stageCount = (item) => teamRows.filter((row) => item.match(row, taskStatusById)).length
+			const clearFilters = () => {
+				setStage('all')
+				setQuery('')
+			}
+			const retry = () => {
+				invalidatePanes()
+				setLocalTick((value) => value + 1)
+			}
+
+			/** 团队那一半：三栏（照原生状态），卡上只印原生给的那几个字段。 */
+			const columnOf = (column) => {
+				const items = visibleRows.filter((row) => text(row.status) === column.key)
+				return el(
+					'div',
+					{ className: 'cbv-col', key: column.key, 'data-tt-col': column.key },
+					el(
+						'div',
+						{ className: 'cbv-col-head', key: 'head' },
+						el('span', { className: 'cbv-col-name', key: 'name' }, column.label),
+						el('span', { className: 'cbv-col-count', key: 'count' }, '' + items.length),
+					),
+					el(
+						'div',
+						{ className: 'cbv-col-body', key: 'body' },
+						items.length === 0
+							// 人要求（2026-12-01）：空栏不再印「这一栏没有」——栏头有计数，空栏就留空。
+							? null
+							: items.map((row, index) => teamTaskCard(row, index, false, () => setDetail({ id: text(row.id) }))),
+					),
+				)
+			}
+
+			/**
+			 * 团队任务的**详情浮窗**：外壳与看板那一份（`detailOverlayOf`）同形 —— 标题给"栏内第几条"、
+			 * 右上角 `上一条 / 下一条 / 关闭`、正文是那张卡摊开的形态（`isOpen = true`）。
+			 * @param row - 当前这一条。
+			 * @param pool - 它所在那一栏的条目（翻页只在这几条里走）。
+			 * @param index - 在当前那一栏里的位置（0 起；-1 = 找不到）。
+			 * @param onStep - 翻页（±1）。
+			 * @param onClose - 关闭。
+			 * @param modalRef - 浮窗元素的 ref（见 `useDetailModal`）。
+			 */
+			const teamTaskOverlayOf = (row, pool, index, onStep, onClose, modalRef, groupLabel) => {
+				const ordered = Array.isArray(pool) ? pool : []
+				const id = text(row.id)
+				return el(
+					'div',
+					{ className: 'cbv-overlay', key: 'tt-overlay', onClick: onClose },
+					el(
+						'div',
+						{
+							className: 'cbv-modal',
+							onClick: (event) => event.stopPropagation(),
+							ref: modalRef,
+							role: 'dialog',
+							'aria-modal': 'true',
+							'aria-label': (id || '团队任务') + ' 详情',
+							tabIndex: -1,
+							'data-tt-dialog': id,
+						},
+						el(
+							'div',
+							{ className: 'cbv-modal-head', key: 'head' },
+							el(
+								'span',
+								{ className: 'cbv-modal-title', key: 'title' },
+								// 同一口径：**栏名 + 栏内第几条**（"换栏"看得见）。
+								(groupLabel === undefined || groupLabel === '' ? '' : groupLabel + '　·　') +
+									(id || '(无编号)') +
+									(index < 0 ? '' : '　第 ' + (index + 1) + ' 条'),
+							),
+							el(
+								'div',
+								{ className: 'cbv-modal-actions', key: 'actions' },
+								// 同一句话（这一支的头也是同一套排版）。
+								el('span', { className: 'cbv-modal-keys', key: 'keys' }, inlineNodes('`↑ ↓` 本栏内翻页 · `← →` 切换分栏 · `Esc` 关', 'keys')),
+								el('button', { className: 'cbv-btn', key: 'prev', type: 'button', disabled: index <= 0, onClick: () => onStep(-1) }, '上一条'),
+								el('button', { className: 'cbv-btn', key: 'next', type: 'button', disabled: index < 0 || index >= ordered.length - 1, onClick: () => onStep(1) }, '下一条'),
+								el('button', { className: 'cbv-btn', key: 'close', type: 'button', onClick: onClose }, '关闭'),
+							),
+						),
+						el('div', { className: 'cbv-modal-body', key: 'body' }, teamTaskCard(row, index, true, () => {})),
+					),
+				)
+			}
+
+			/**
+			 * 一张团队任务卡：编号 / 主题 / 归属 / 依赖与就绪 / 写盘面 / 版本；**全是原生给的字段**。
+			 *
+			 * 与看板那张卡同一条规矩：**整张卡可点**（`CARD_SHELL_PROPS` 给 `role=button` / `tabIndex` /
+			 * Enter·Space），点开是**详情浮窗**（`上一条 / 下一条` 在该条所在那一栏内走，← → 切换分栏、Esc 关）
+			 * —— 与「工作区看板」那一半的操作完全一致。`isOpen` 那一支是**浮窗里**用的形态：
+			 * 把原生那几个字段摊全（status 原文 / revision / ownerName / ready / blockedBy / writeScopes /
+			 * 写盘面重叠告警逐条 / description 原文（**与 subject 同一段时不重复印**）），卡本身不再可点。
+			 */
+			// 交接单按任务号关联（工具 `handoff` 的可选 `task` 字段）；同一任务多条取最近一条。
+			const handoffByTask = (() => {
+				const map = new Map()
+				if (collab.phase === 'ready' && collab.data !== null && Array.isArray(collab.data.handoffs)) {
+					for (const note of collab.data.handoffs) {
+						const key = text(note.task)
+						if (key !== '') map.set(key, note)
+					}
+				}
+				return map
+			})()
+			// 冲突任务编号：写盘面重叠告警原文里的 `task-N` / `T-N`（不自己编号）。
+			const conflictIdsOf = (row) => {
+				const source = Array.isArray(row.writeScopeWarnings) ? row.writeScopeWarnings.join(' ') : ''
+				return [...new Set([...source.matchAll(/(?:task-|T-)\d+/g)].map((match) => match[0]))]
+			}
+
+			const teamTaskCard = (row, index, isOpen, onToggle) => {
+				const id = text(row.id)
+				const status = text(row.status)
+				const blockedBy = Array.isArray(row.blockedBy) ? row.blockedBy.filter((value) => text(value) !== '') : []
+				const scopes = Array.isArray(row.writeScopes) ? row.writeScopes.filter((value) => text(value) !== '') : []
+				const scopeWarnings = Array.isArray(row.writeScopeWarnings) ? row.writeScopeWarnings.filter((value) => text(value) !== '') : []
+				// 原生按**条数**截断过哪几个数组（载荷 `truncations` 逐条给）⇒ 卡上要说出来：
+				// 不说的话会出现"列出来的依赖都满足、可这条仍是等依赖"这种读不通的话（`ready` 是按**全部**依赖算的）。
+				const truncations = teamTruncations.filter((item) => text(item.id) === id)
+				// **原生那边 `subject` 与 `description` 是同一段文字**（Agent Teams 的两格同义）：
+				// 卡上已经用 `cbv-desc` 印了 subject ⇒ 同一段就别再印一遍（现场：浮窗里上下两块一模一样）。
+				const subject = text(row.subject)
+				const description = text(row.description)
+				const descriptionIsDuplicate = description !== '' && description.trim() === subject.trim()
+				// 任务包：卡上只印徽标（优先级 / 验收条数 / 缺包），全文在浮窗里（`packageDetailOf`）。
+				const packageInfo = taskPackageOf(row)
+				const packageChips = isOpen ? [] : packageChipsOf(packageInfo)
+				// 「被阻塞」是状态（与「有依赖」这个事实分开）：依赖没完成才叫被阻塞；依赖都完成就不算。
+				// `ready` 是**原生算的**（pending 且依赖全完成）：可认领那一档照印，不自己再算一遍。
+				const blockedNow = dependencyBlockedOf(row, taskStatusById)
+				const pendingState = status === 'completed'
+					? null
+					: blockedNow
+						? el('span', { className: 'cbv-chip cbv-chip--exception', key: 'blocked' }, '被阻塞')
+						: row.ready === true
+							? el('span', { className: 'cbv-chip cbv-chip--ok', key: 'ready' }, '可认领')
+							: null
+				// 折叠卡**只印任务描述**：编号 / 归属 / 版本 / 依赖 / 写盘面 / 检查点 / 告警都是详细内容，
+				// 点卡片开浮窗才展示（人的指令：卡片不要摊详细内容）。
+				const handoff = handoffByTask.get(id)
+				const conflicts = conflictIdsOf(row)
+				// 有负责人 = 已分配并锁定（派发守卫会阻止他人再派）；没有 = 待认领。
+				const ownerName = text(row.ownerName)
+				const locked = ownerName !== ''
+				const ownerChip = (key) => el('span', { className: 'cbv-chip', key }, locked ? '负责人 ' + ownerName : '待认领')
+				const lockChip = (key) => el('span', { className: 'cbv-chip', key, 'data-tt-locked': locked ? 'true' : 'false' }, locked ? '已锁定' : '未锁定')
+				const kids = [
+					// 折叠卡：任务编号 + 处理成员（弹窗里这两格已在 facts-top，不重复印）。
+					isOpen
+						? null
+						: el(
+							'div',
+							{ className: 'cbv-card-top', key: 'head' },
+							el('span', { className: 'cbv-id', key: 'id' }, id === '' ? '(无编号)' : id),
+							ownerChip('owner'),
+							lockChip('lock'),
+						),
+					// 标签：交接（谁 → 谁 / 谁派发）、冲突任务编号、原生状态、任务包徽标与截断提示。
+					isOpen || (pendingState === null && handoff === undefined && conflicts.length === 0 && truncations.length === 0 && packageChips.length === 0)
+						? null
+						: el(
+							'div',
+							{ className: 'cbv-card-top', key: 'tags' },
+							pendingState,
+							...packageChips,
+							handoff === undefined
+								? null
+								: el(
+									'span',
+									{ className: 'cbv-chip', key: 'handoff', 'data-tt-handoff': text(handoff.task) },
+									text(handoff.to) === '' ? '派发 ' + text(handoff.from) : text(handoff.from) + ' → ' + text(handoff.to),
+								),
+							conflicts.map((other) => el('span', { className: 'cbv-chip cbv-chip--p1', key: 'cf-' + other, 'data-tt-conflict': other }, '冲突 ' + other)),
+							truncations.map((item, at) =>
+								el('span', { className: 'cbv-chip cbv-chip--exception', key: 'tr' + at, 'data-tt-truncated': text(item.field) }, '截断 ' + text(item.field)),
+							),
+						),
+					el('div', { className: 'cbv-desc' + (isOpen ? '' : ' cbv-clamp-2'), key: 'subject' }, subject === '' ? '（没有主题）' : subject),
+					description === '' || descriptionIsDuplicate || isOpen ? null : el('div', { className: 'cbv-sub cbv-clamp-2', key: 'desc' }, description),
+				]
+				// 浮窗只补"卡上还没有的东西"：不印原生字段名与系统坐标（`status：` / `revision：` /
+				// `ownerName：` / `ready：` / `blockedBy：` / `writeScopes：`），那些卡上已用中文说了一次。
+				if (isOpen) {
+					const facts = [
+						el(
+							'div',
+							{ className: 'cbv-card-top', key: 'facts-top' },
+							el('span', { className: 'cbv-id', key: 'id' }, id === '' ? '(无编号)' : id),
+							ownerChip('owner'),
+							lockChip('lock'),
+							pendingState,
+							el('span', { className: 'cbv-chip', key: 'rev' }, 'v' + text(row.revision)),
+						),
+					]
+					// 任务包全文（判定与解析都在 host；这里只把同一份字段摊开）。
+					facts.push(packageDetailOf(packageInfo, 'package'))
+					if (description !== '' && !descriptionIsDuplicate) facts.push(mdField('cbv-block', description, '', 'description'))
+					if (blockedBy.length > 0) facts.push(mdField('cbv-block', '依赖 ' + blockedBy.join('、'), '', 'blocked'))
+					if (blockedNow) {
+						// 「有依赖」是事实（上一行照印，完成也在）；这一行只回答"被谁卡着"。
+						const unmet = blockedBy.filter((id) => taskStatusById.get(typeof id === 'string' ? id : String(id ?? '')) !== 'completed')
+						facts.push(mdField('cbv-block', '被阻塞：' + (unmet.length === 0 ? '依赖未完成' : unmet.join('、') + ' 未完成'), '', 'blocked-now'))
+					}
+					if (scopes.length > 0) facts.push(mdField('cbv-block', '写盘面 ' + scopes.join('、'), '', 'scopes'))
+					if (status === 'completed' && row.checkpoint !== null && typeof row.checkpoint === 'object') {
+						facts.push(mdField('cbv-block', row.checkpoint.present === true ? '检查点：有' : row.checkpoint.present === null ? '检查点：读不到（读不到 ≠ 没有）' : '检查点：无（收口前补一份）', '', 'checkpoint'))
+					}
+					if (scopeWarnings.length > 0) facts.push(mdField('cbv-block', scopeWarnings.map((line) => '- ' + line).join('\n'), '', 'scope-warnings'))
+					for (const [at, item] of truncations.entries()) {
+						facts.push(mdField('cbv-block', `只列了前 ${text(item.shown)} 条（共 ${text(item.total)} 条）：原生把 \`${text(item.field)}\` 按条数截到 ${text(item.limit)} 条 —— 字段的判据仍按**全部**条目算。`, '', 'trunc' + at))
+					}
+					kids.push(el('div', { className: 'cbv-detail', key: 'detail' }, facts))
+				}
+				return el(
+					'div',
+					{
+						...CARD_SHELL_PROPS('tt' + index + '#' + id, onToggle),
+						'data-tt-id': id,
+						'data-tt-status': status,
+						'data-tt-ready': row.ready === true ? 'true' : 'false',
+						'data-tt-owner': text(row.ownerName),
+						'data-tt-package-state': packageInfo.state,
+					},
+					kids,
+				)
+			}
+
+			// 浮窗栏内翻页：先认出条目属于哪一栏、只在该栏内翻（跨栏不翻）；用 `visibleRows`，被筛掉的行不进翻页池。
+			const orderedItems = []
+			if (detail !== null) {
+				for (const column of TEAM_TASK_COLUMNS) {
+					const inColumn = visibleRows.filter((row) => text(row.status) === column.key)
+					if (inColumn.some((row) => text(row.id) === detail.id)) {
+						orderedItems.push(...inColumn)
+						break
+					}
+				}
+			}
+			const detailIndex = detail === null ? -1 : orderedItems.findIndex((row) => text(row.id) === detail.id)
+			navRef.current = { ordered: orderedItems, index: detailIndex }
+			const step = (offset) => {
+				const current = navRef.current
+				const at = current.index + offset
+				if (at < 0 || at >= current.ordered.length) return
+				setDetail({ id: text(current.ordered[at].id) })
+			}
+			/**
+			 * **切换分栏**（← → 用的那一步）：从当前项所在栏往 `offset` 方向走，遇到空栏跳过，
+			 * 落在那一栏里**同一个位置**（不够就落在它最后一个）；到底了就不动。
+			 * 判据与 `orderedItems` 同一份数据（`TEAM_TASK_COLUMNS` + `visibleRows`），不另算一套。
+			 */
+			const columnStep = (offset) => {
+				const at = TEAM_TASK_COLUMNS.findIndex((column) => visibleRows.some((row) => text(row.id) === detail.id && text(row.status) === column.key))
+				if (at < 0) return
+				const mineAt = visibleRows.filter((row) => text(row.status) === TEAM_TASK_COLUMNS[at].key).findIndex((row) => text(row.id) === detail.id)
+				for (let i = at + offset; i >= 0 && i < TEAM_TASK_COLUMNS.length; i += offset) {
+					const list = visibleRows.filter((row) => text(row.status) === TEAM_TASK_COLUMNS[i].key)
+					if (list.length === 0) continue
+					const target = list[Math.min(Math.max(mineAt, 0), list.length - 1)]
+					setDetail({ id: text(target.id) })
+					return
+				}
+			}
+			const detailRow = detailIndex < 0 ? null : orderedItems[detailIndex]
+			const overlay =
+				detailRow === null || detailRow === undefined
+					? null
+					: teamTaskOverlayOf(detailRow, orderedItems, detailIndex, step, () => setDetail(null), modalRef, labelOfColumn(TEAM_TASK_COLUMNS, detailRow, 'status'))
+
+			// **可用但为空**不再换成一整行文案：人要求默认就把三栏（待办 / 进行中 / 已完成）摆出来，
+			// 空栏**留空**（2026-12-01 人要求：不再印「这一栏没有」）——"没任务"与"读不到"仍分得开（后者是 `reason` 原文 +「重读」），
+			// 只是不再拿一句话顶掉整块板面。**筛选落空**与**读不到**照旧各说各的。
+			const teamEmpty = teamAvailable && teamRows.length === 0
+			const filteredOut = teamAvailable && teamRows.length > 0 && visibleRows.length === 0
+			// 三栏骨架（每栏 2 张，设计 5.3）：加载中不再换成一整行文本，栏头与栏位先在，结构不跳。
+			const boardSkeleton = el(
+				'div',
+				{ className: 'cbv-board', key: 'boardSkeleton', 'data-skeleton': 'board', 'aria-hidden': 'true' },
+				TEAM_TASK_COLUMNS.map((column) =>
+					el(
+						'div',
+						{ className: 'cbv-col', key: column.key },
+						el('div', { className: 'cbv-col-head', key: 'head' }, el('span', { className: 'cbv-skel-line cbv-skel-line--title', key: 'title' })),
+						el('div', { className: 'cbv-col-body', key: 'body' }, skeletonCardsOf(2)),
+					),
+				),
+			)
+			const boardState = teamAvailable ? (teamEmpty ? 'empty' : filteredOut ? 'filtered' : teamWarnings.length > 0 || team.stale === true ? 'degraded' : 'ok') : 'degraded'
+			const teamBoard = [
+				team.phase === 'loading'
+					? el(
+							'div',
+							{ className: 'cbv-skel-block', key: 'teamLoading', 'data-team-phase': 'loading', 'aria-busy': 'true' },
+							el('span', { className: 'cbv-sr-only', key: 'say' }, '正在读取本会话的团队任务板…'),
+							showSkeleton ? boardSkeleton : null,
+						)
+					: teamAvailable
+						? filteredOut
+							? el(
+									'div',
+									{ className: 'cbv-pane-empty cbv-pane-empty--filters', key: 'ttNoFilter', 'data-team-phase': 'ready' },
+									el('span', { key: 'word' }, `没有匹配的条目（本会话共 ${teamRows.length} 条）。`),
+									el('button', { className: 'cbv-btn', key: 'clear', type: 'button', 'data-filters-clear': 'board', onClick: clearFilters }, '清除筛选'),
+								)
+							: el('div', { className: 'cbv-board', key: 'board', 'data-team-board': 'true' }, TEAM_TASK_COLUMNS.map((column) => columnOf(column)))
+						: el(
+								'div',
+								{ className: 'cbv-pane-empty', key: 'noTeam', 'data-team-phase': team.phase },
+								teamReason === '' ? '读不到本会话的团队任务板。' : teamReason,
+								el('button', { className: 'cbv-btn', key: 'retry', type: 'button', 'data-pane-retry': 'board', onClick: retry }, '重读'),
+							),
+
+				// 重取失败但手里有旧读数：保留内容 + 说清"这是上一次读数"（设计 3.3）。
+				team.stale === true
+					? el(
+							'div',
+							{ className: 'cbv-pane-warn cbv-md', key: 'stale' },
+							markdownNodes('显示的是上一次读数（这一次没读到最新的）。', 'tt-stale'),
+							el('button', { className: 'cbv-btn', key: 'stale-retry', type: 'button', 'data-stale-retry': 'board', onClick: retry }, '重读'),
+						)
+					: null,
+				// 原生给的那几行告警（写盘面重叠之类的原文）：它自己写的就是 markdown ⇒ 走渲染，标记不上屏。
+				...teamWarnings.map((line, index) => el('div', { className: 'cbv-pane-warn cbv-md', key: 'w' + index }, markdownNodes(line, 'tt-warn' + index))),
+				overlay,
+			]
+
+			// 人要求：看板块**不再印内页标题**（tab 栏上已经有「任务看板」了）。
+
+			// 最小筛选（分档 chip + 搜索）：任务过十条时，"先干哪条"要在这一屏看出来。
+			// 计数一律照 `TEAM_TASK_STAGES` 的判据算（与原生的 `ready` / `blockedBy` / `writeScopeWarnings` 同一份数据）。
+			const chips = el(
+				'span',
+				{ className: 'cbv-badges', key: 'chips' },
+				TEAM_TASK_STAGES.map((item) =>
+					el(
+						'button',
+						{
+							className: 'cbv-flt-chip' + (item.key === stageSpec.key ? ' cbv-flt-chip--on' : ''),
+							key: item.key,
+							type: 'button',
+							'aria-pressed': item.key === stageSpec.key ? 'true' : 'false',
+							'data-tt-stage': item.key,
+							onClick: () => setStage(item.key),
+						},
+						item.label + ' ' + stageCount(item),
+					),
+				),
+			)
+			// 这几枚同样是**筛选条件，不是划分**（一条任务可以既"可认领"又"写盘面重叠"）。
+			const toolbar = el(
+				'div',
+				{ className: 'cbv-flt-bar', key: 'team-bar' },
+				chips,
+				el('span', { className: 'cbv-spacer', key: 'spacer' }),
+				el('input', {
+					className: 'cbv-input cbv-flt-search',
+					key: 'query',
+					type: 'text',
+					value: query,
+					placeholder: '搜索：编号 / 主题 / 描述 / owner / 依赖 / 写盘面…',
+					'aria-label': '搜索本会话的团队任务',
+					onChange: (event) => setQuery(event.target.value),
+					onKeyDown: (event) => {
+						// Esc 清空搜索并保持焦点（设计 7.1）。
+						if (event !== null && event !== undefined && event.key === 'Escape') {
+							event.preventDefault()
+							setQuery('')
+						}
+					},
+				}),
+			)
+
+			return el(
+				'div',
+				{
+					className: 'cbv-view',
+					key: 'board-block',
+					ref: null,
+					'data-board-picked': source,
+					'data-board-mark': PANE_MARK,
+					// 统一状态标记（设计 5.4）：`data-board-phase/state` 是正名，`data-team-phase` 再留一个版本。
+					'data-board-phase': team.phase,
+					'data-board-state': boardState,
+					'data-team-phase': team.phase,
+					'data-board-total': '' + teamRows.length,
+					'data-board-visible': '' + visibleRows.length,
+				},
+				toolbar,
+				...teamBoard,
+			)
+		}
+
+		/**
+		 * **默认队友清单**那一节：角色 + 每个角色现在的编制状态（只读）。
+		 *
+		 * 数据来自端点载荷的 `defaults`（宿主调的是引擎 `defaultRosterOf` / `defaultRosterView` ——
+		 * 与会话工具 `member_defaults` **同一个函数**），所以面板上印的清单与工具回执逐条一样。
+		 * **这一节只管两件事**：把名册印出来（清单 + 编制状态）、以及在卡上增删改角色定义。
+		 * **"叫人干活"不在这里**：那是**输入框工具行那一枚「角色」按钮**的事（人的更正：「我的意思是在
+		 * 输入框添加一个「角色」按钮，不是让你写在「成员」里面」）—— 见 `RoleComposerEntry`。
+		 * @param data - 成员端点载荷。
+		 * @returns 一节节点；载荷没有这一格时返回 null（老版本宿主）。
+		 */
+/** 角色行是否命中搜索词：名字 / 编号 / 分类 / 职责 / 来源标签，不区分大小写（空词 = 全命中）。 */
+function rosterMatchesQuery(row, query) {
+	const needle = text(query).trim().toLowerCase()
+	if (needle === '') return true
+	const hay = [row.role, row.title, row.category, row.positioning, row.originLabel].map((value) => text(value)).join(' ').toLowerCase()
+	return hay.includes(needle)
+}
+
+		const rosterSectionOf = (data, actions) => {
+			const block = data === null || data.defaults === undefined || data.defaults === null ? null : data.defaults
+			const act = actions === undefined || actions === null ? {} : actions
+			// **没有 `defaults` 这一格**（老宿主）才整节不渲染；`rows` 为空是「角色目录里还没有角色」
+			// —— 那是**空态**，要连「＋ 添加角色」一起给（设计 P-07 / 4.2.4）。
+			if (block === null || !Array.isArray(block.rows)) return null
+			const hiddenRows = Array.isArray(block.hiddenRows) ? block.hiddenRows : []
+			// **来源筛档**（task-38）：档位与中文标签都来自载荷（`originFacets`，服务端那一处正文）——
+			// 前端**不硬编码**任何"哪个 origin 该显示什么"的判断，只按 key 过滤。
+			const originFacets = Array.isArray(block.originFacets) ? block.originFacets : []
+			// **导出前置条件**（设计 P-12）：没有任何 `origin !== 'package'` 的角色时不发请求。
+			const customCount = block.rows.filter((row) => text(row.origin) !== 'package').length
+			const exportDisabled = customCount === 0
+			// 档位从调用方传进来（`rosterSectionOf` 与 `RolesView` 是两个作用域，别直接读那边的 state）。
+			const originFacet = text(act.rosterOriginFacet) === '' ? 'all' : text(act.rosterOriginFacet)
+			const queryNow = text(act.rosterQuery)
+			const shownRows = block.rows.filter((row) => (originFacet === 'all' || text(row.origin) === originFacet) && rosterMatchesQuery(row, queryNow))
+			// **这一节不印任何汇总读数**（人的口径：面板上的统计性描述都去掉）：上面那排筛选 chip 写着真数，
+			// 每张角色卡自己带着编制状态；要机器核对看 `data-roster-count`（数据属性，不是给人读的一行字）。
+			return el(
+				'div',
+				{ className: 'cbv-roster', key: 'roster', 'data-roster-count': '' + block.rows.length, 'data-roster-visible': '' + shownRows.length, 'data-roster-hidden': '' + hiddenRows.length, 'data-roster-established': block.established === true ? 'true' : 'false' },
+				el(
+					'div',
+					// 人要求：和其它栏一样用 `.cbv-flt-bar`（自带上下两条发丝线），并加搜索框。
+					{ className: 'cbv-flt-bar', key: 'roster-head' },
+					// 人要求：这一节不再印「角色」标题 —— tab 栏上已经有「角色」了，这里只留筛选与动作。
+
+					// **来源筛选：下拉**（人的口径：**除成员页外，其它筛选行都退回下拉**）——档位来自载荷
+					// `originFacets`；一档都不显示时不画（省得占地方）。单选的语义与从前的 chip 排**一样**。
+					originFacets.length <= 1
+						? null
+						: el(
+								'select',
+								{
+									className: 'cbv-select cbv-flt-select',
+									key: 'origin-facet',
+									'data-roster-origin-facet': '',
+									'aria-label': '按来源筛选',
+									value: originFacet,
+									onChange: (event) => act.setRosterOriginFacet(event.target.value),
+								},
+								el('option', { value: 'all', key: 'all' }, `全部来源（${block.rows.length}）`),
+								originFacets.map((facet) => el('option', { value: facet.key, key: facet.key, 'data-roster-origin-option': facet.key }, `${text(facet.label)}（${facet.count}）`)),
+							),
+					el('input', {
+						className: 'cbv-input cbv-flt-search',
+						key: 'roster-query',
+						type: 'search',
+						value: queryNow,
+						placeholder: '搜索：名字 / 编号 / 分类 / 职责 / 来源…',
+						'aria-label': '搜索角色',
+						'data-roster-query': '',
+						onChange: (event) => act.setRosterQuery(event.target.value),
+						onKeyDown: (event) => {
+							// Esc 清空搜索并保持焦点（与技能搜索同一手感）。
+							if (event !== null && event !== undefined && event.key === 'Escape') {
+								event.preventDefault()
+								act.setRosterQuery('')
+							}
+						},
+					}),
+					el('span', { className: 'cbv-spacer', key: 'roster-spacer' }),
+					// **角色包**：导出把当前自建角色打成一个文件带走；导入先预览再落盘（判定全在宿主）。
+					// 两个动作都不影响包内角色 —— 那一份是发布面，随插件升级整份替换。
+					el(
+						'button',
+						{
+							className: 'cbv-btn',
+							key: 'roster-export',
+							type: 'button',
+							'data-roster-action': 'export',
+							// 前置禁用：没有自建角色时点了也只会收到 409（设计 P-12 / A-16）。
+							'aria-disabled': exportDisabled ? 'true' : undefined,
+							// 人要求（2026-11-30）：不再印「没有可导出的自建角色…」那句 —— 没有可导出的就直接禁用按钮。
+							disabled: exportDisabled ? true : undefined,
+							onClick: () => act.exportRoles(),
+						},
+						'导出',
+					),
+					el('button', { className: 'cbv-btn', key: 'roster-import', type: 'button', 'data-roster-action': 'import', onClick: () => act.importRoles() }, '导入'),
+					// **添加**：新角色写在用户角色根（`$DSH_HOME/team-ops/roles/<id>/ROLE.md`）——
+					// 那是"你自己的角色"，包内那份不受影响、升级也不会被刷掉。
+					el('button', { className: 'cbv-btn', key: 'roster-add', type: 'button', 'data-roster-action': 'add', onClick: () => act.openRosterDialog({ kind: 'create' }) }, '＋ 添加角色'),
+				),
+				// 回执紧贴工具行下方（设计 P-14）；成功 `role=status`、失败 `role=alert`。
+				act.notice === undefined || act.notice === null ? null : act.notice,
+				// 空态：**不是**「这一版宿主没有返回角色目录」（那是 `roster === null` 那一支）。
+				block.rows.length === 0
+					? el(
+							'div',
+							{ className: 'cbv-pane-empty', key: 'roster-empty', 'data-roles-empty': '' },
+							'角色目录里还没有角色。',
+							el('button', { className: 'cbv-btn', key: 'add-empty', type: 'button', 'data-roster-action': 'add-empty', onClick: () => act.openRosterDialog({ kind: 'create' }) }, '＋ 添加角色'),
+						)
+					: shownRows.length === 0
+						? // 筛空（设计 5.2：来源筛选落空 +「清除筛选」）——与"目录真的空"分开说。
+							el(
+								'div',
+								{ className: 'cbv-pane-empty cbv-pane-empty--filters', key: 'roster-filtered', 'data-roles-filtered': '' },
+								el('span', { key: 'word' }, `没有匹配的条目（共 ${block.rows.length} 条）。`),
+								el('button', { className: 'cbv-btn', key: 'clear', type: 'button', 'data-filters-clear': 'roles', onClick: () => { act.setRosterOriginFacet('all'); act.setRosterQuery('') } }, '清除筛选'),
+							)
+						: el(
+					'div',
+					{ className: 'cbv-roster-grid', key: 'roster-grid' },
+					shownRows.map((row, index) =>
+						el(
+							'div',
+							{
+								className: 'cbv-box cbv-roster-card',
+								key: 'r' + index,
+								'data-roster-role': text(row.role),
+								'data-roster-state': text(row.state),
+								'data-roster-next': text(row.nextName),
+								// **来源标**（来自载荷 `originLabel`；服务端那张表是唯一的词源）
+								'data-roster-origin': text(row.origin),
+								'data-roster-origin-label': text(row.originLabel),
+								// 人要求（2026-12-01）：**整卡不再点开编辑** —— 修改收进右上「⋯」菜单，卡面不再承载写动作。
+							},
+							el(
+								'div',
+								{ className: 'cbv-mp-top', key: 'top' },
+								// 头像框与成员卡同款（同一套 `.cbv-mp-avatar` + 引擎给的色调档）：清单里每一条
+								// 也是"一个人"，没有头像框时这一栏看着像设置项，不像"可叫的人"。
+								el(
+									'span',
+									{
+										className: 'cbv-mp-avatar cbv-mp-avatar--' + (text(row.avatarTone) === '' ? 'exec' : text(row.avatarTone)),
+										key: 'av',
+										'data-roster-avatar': text(row.role),
+										'aria-hidden': 'true',
+									},
+									avatarIconOf(row.avatar),
+								),
+								el(
+									'div',
+									{ className: 'cbv-mp-nameblock', key: 'namebox' },
+									el('span', { className: 'cbv-id', key: 'role' }, text(row.role)),
+									el(
+										'div',
+										{ className: 'cbv-badges', key: 'chips' },
+										el('span', { className: 'cbv-chip cbv-tag', key: 'title' }, text(row.title)),
+										text(row.category) === '' ? null : el('span', { className: 'cbv-chip cbv-tag', key: 'cat' }, text(row.category)),
+										// **来源那一枚**：项目级 / 用户级 / 包内（`originLabel` 由服务端给）
+										text(row.originLabel) === '' ? null : el('span', { className: 'cbv-chip cbv-chip--origin cbv-tag', key: 'origin', 'data-roster-origin-chip': text(row.origin) }, text(row.originLabel)),
+									),
+								),
+							),
+							el('div', { className: 'cbv-desc', key: 'pos' }, text(row.positioning)),
+							// 人要求（2026-12-02）：角色卡不再印「在场 / 未到场」那一行（`data-roster-state` 仍留在根上，核对用）。
+							// 卡底动作条（2026-12-02 人：与技能卡同一套 `.cbv-cardbar`；按钮统一 `.cbv-btn`）：
+							// 修改 / 导出 / 第三枚（动词按载荷 `removal`：下架 / 还原为包内 / 删除）。
+							el(
+								'div',
+								{ className: 'cbv-cardbar', key: 'actions' },
+								el('button', { className: 'cbv-btn', type: 'button', 'data-roster-action': 'edit', onClick: () => act.openRosterDialog({ kind: 'edit', entry: row }) }, '修改'),
+								el('button', { className: 'cbv-btn', type: 'button', 'data-roster-action': 'export-one', onClick: () => act.exportOneRole(row) }, '导出'),
+								el('button', { className: 'cbv-btn', type: 'button', 'data-roster-action': 'remove', 'data-roster-removal': text(row.removal), onClick: () => act.openRosterDialog({ kind: 'remove', entry: row }) }, text(row.removal) === 'hide' ? '下架' : text(row.removal) === 'revert' ? '还原为包内' : '删除'),
+							),
+						),
+					),
+				),
+				block.established === true
+					? null
+					: el(
+							'div',
+							{ className: 'cbv-pane-note cbv-md', key: 'roster-unestablished' },
+							markdownNodes('名册文件还没建立 —— 一个人都还没叫过。', 'roster-unestablished'),
+						),
+				// 已下架的那些折一行（**可恢复**）：它们是包内角色，"删除"在这里的形态就是不上货架。
+				hiddenRows.length === 0
+					? null
+					: el(
+							'div',
+							{ className: 'cbv-pane-note', key: 'roster-hidden', 'data-roster-hidden-row': '' + hiddenRows.length },
+							'已下架（本工作区不上货架，可恢复）：',
+							...hiddenRows.map((row, index) => [
+								index === 0 ? null : '、',
+								el('button', { className: 'cbv-btn', key: 'h' + index, type: 'button', 'data-roster-action': 'restore', onClick: () => act.restoreRole(row) }, `恢复 ${text(row.role)}`),
+							]),
+						),
+				// 收尾的"怎么叫人 / 名字怎么取 / 状态怎么变"不再印在面板上（描述性文字太多）。
+				null,
+			)
+		}
+
+		/** 我们这一套 `@` 来源的稳定 id（引用对象的 `source` 必须与它逐字相等）。 */
