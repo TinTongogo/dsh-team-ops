@@ -1,0 +1,820 @@
+		// ── ⑤ 样式表 ─────────────────────────────────────────────────────
+		const CSS = [
+			// 面板要填满可用区：定高由 `usePaneHeight` 量出来（行内 height），`100vh − 210px` 只是量不到时的兜底。
+			// 面板自身永不出滚动条（`overflow:hidden`）；内容超长时滚的是列内清单，不是整块面板。
+			// 数据系列色（设计 memory-role-radar-color-001 §四，人已批准）：两条系列色各与 `label-primary` 按 55/45 混合，
+			// **45% 中性字色是浅色主题过 3:1 的必要条件**（浅色下纯 amber 对白底只有 2.15:1，55/45 后 4.90:1）；
+			// 面积色只混 20% / 9%，只编码系列、不编码维度。
+			'.cbv-root{--cbv-font-xs:11px;--cbv-font-sm:12px;--cbv-font-md:13px;--cbv-font-base:14px;--cbv-font-lg:15px;--cbv-leading-tight:1.35;--cbv-leading-normal:1.5;--cbv-weight-regular:400;--cbv-weight-strong:600;--cbv-font-mono:var(--dsh-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);--cbv-space-2xs:2px;--cbv-space-xs:4px;--cbv-space-sm:6px;--cbv-space-md:8px;--cbv-space-lg:10px;--cbv-space-xl:12px;--cbv-space-2xl:16px;--cbv-space-3xl:24px;--cbv-radius-sm:5px;--cbv-radius-md:6px;--cbv-radius-lg:8px;--cbv-radius-xl:10px;--cbv-radius-2xl:12px;--cbv-radius-pill:999px;--cbv-control-xs:24px;--cbv-control-sm:26px;--cbv-control-md:28px;--cbv-control-lg:32px;--cbv-touch-target:44px;--cbv-touch-target-lg:48px;--cbv-disabled-opacity:.5;--cbv-dur-fast:120ms;--cbv-dur-base:140ms;--cbv-dur-slow:200ms;--cbv-ease:ease-out;--cbv-z-overlay:60;--cbv-z-picker:80;--cbv-breakpoint-sm:480px;--cbv-breakpoint-xs:420px;--cbv-overlay-inset:8px;--cbv-modal-inset:16px;--cbv-board-col-min:220px;--cbv-grid-min:min(250px,100%);--cbv-picker-max-h:min(50vh,360px);--cbv-skeleton-delay:120ms;--cbv-skeleton-intrinsic:120px;--cbv-a1:color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);--cbv-a2:color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent);--cbv-a3:color-mix(in srgb, var(--dsw-alias-label-primary) 15%, transparent);--cbv-a4:color-mix(in srgb, var(--dsw-alias-label-primary) 21%, transparent);--cbv-a5:color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent);--cbv-warn-ink:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 50%, var(--dsw-alias-label-primary));--cbv-ok-ink:color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));--cbv-bad-ink:color-mix(in srgb, var(--dsw-alias-state-error-primary) 50%, var(--dsw-alias-label-primary));--cbv-viz-role:color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-label-primary));--cbv-viz-role-fill:color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent);--cbv-viz-team:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-label-primary));--cbv-viz-team-fill:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 9%, transparent);display:flex;flex-direction:column;gap:10px;width:100%;height:calc(100vh - 210px);min-height:160px;overflow:hidden;box-sizing:border-box;padding:4px 2px 0;color:var(--dsw-alias-label-primary);font-size:15px}',
+			// 内嵌那一份不自己撑视口高（否则上面还有控件行与搜索行，列底永远顶不到面板底）；
+			// 同权重后写者胜 ⇒ 必须排在 `.cbv-root` 之后。
+			'.cbv-root--embed{height:auto;flex:1 1 auto;min-height:0}',
+			// 告警那一句：**不加色相**，靠**加粗 + 词面**（"读不到"/"打回"）把意思说清。
+			'.cbv-note{color:var(--dsw-alias-label-primary);font-weight:600;font-size:13px}',
+			'.cbv-spacer{flex:1 1 auto}',
+			// 按钮族（动作按钮 + 筛选 chip + 记忆 chip）共用一条 hover / focus：五面板不许出现第二种悬停观感。
+			'.cbv-btn:hover,.cbv-flt-chip:hover,.cbv-mem-kindchip:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+			// 键盘用户必须看得见焦点落在哪；DSH 自己的组件也是这套 focus-visible 写法。
+			'.cbv-btn:focus-visible,.cbv-flt-chip:focus-visible,.cbv-mem-kindchip:focus-visible,.cbv-note:focus-visible,.cbv-card:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			// 输入框的聚焦环**照本体的输入语言**（主题那个强调色）：面板里所有输入框一处判断，
+			// 与选择框里那个搜索框同一长相。这是"不上色相"规则在**输入语言**上的例外 —— 理由是它属于
+			// **本体的输入语言**（现场那张图里那圈蓝色聚焦环就是它），不是我加的装饰；另一类例外是
+			// 雷达的两条数据系列色（设计 memory-role-radar-color-001 §四）。
+			'.cbv-input:focus-visible,.cbv-select:focus-visible,.cbv-mp-textarea:focus-visible{outline:none;border-color:var(--dsw-alias-state-business-primary)}',
+
+			// 输入框 / 下拉与卡片同一套材质（中性透明度 + `border-l2`）：用不透明的 layer 色会在
+			// 浅色主题下与背景同值、深色主题下比卡片亮一档，出现"两套材质"。
+			'.cbv-input,.cbv-select{background:var(--cbv-a1);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);border-radius:8px;height:26px;padding:0 8px;font-size:14px;font-family:inherit}',
+			'.cbv-input:hover,.cbv-select:hover{border-color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-input{min-width:0;flex:1 1 180px}',
+			// 看板分栏**随面板宽度自适应**（人的指令：分栏要做成响应式的）：
+			// `auto-fit + minmax(下限,1fr)` ⇒ 宽面板三栏等分、中等两栏、窄面板一栏，**不再靠横向滚动**
+			// （横向滚动把放不下的栏藏起来，窄栏里既看不见也滑不到）。`min(下限,100%)` 保证窄于下限时也不溢出。
+			// 行高 `minmax(0,1fr)`：每栏等高并填满看板；换行后每行均分高度，卡片多时在**栏内**各自滚。
+			'.cbv-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(var(--cbv-board-col-min),100%),1fr));grid-auto-rows:minmax(0,1fr);gap:10px;flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;padding:0 2px 6px;scrollbar-width:thin;scrollbar-gutter:stable}',
+			// 滚动条要看得见：macOS 覆盖式默认不显示 ⇒ 显式给细条（两轴都写，纵向兜底）。
+			'.cbv-board::-webkit-scrollbar{width:9px;height:9px}',
+			'.cbv-board::-webkit-scrollbar-track{background:var(--cbv-a1);border-radius:999px}',
+			'.cbv-board::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l2);border-radius:999px}',
+			'.cbv-board::-webkit-scrollbar-thumb:hover{background:var(--dsw-alias-label-tertiary)}',
+			// 一栏：宽度由网格决定（不再写死）；`min-width:0` 让卡片自己断词换行，`overflow:hidden` 让栏内正文去滚。
+			'.cbv-col{display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;overflow:hidden}',
+			'.cbv-col-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:none;padding:8px 10px;border-bottom:1px solid var(--dsw-alias-border-l2)}',
+			'.cbv-col-name{font-weight:600;font-size:14px}',
+			'.cbv-col-count{margin-left:auto;color:var(--dsw-alias-label-tertiary);font-size:13px;font-variant-numeric:tabular-nums}',
+			'.cbv-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto}',
+			// 列内不再各自滚动：滚动条从每列一条收成整块一条，列高由内容决定。
+			// 列的正文区：**自己滚**（卡片多过列高时在列内滑，列高不撑破面板）。
+			// `flex:1 1 auto` + `min-height:0` 是让它能被压到比内容矮、从而触发滚动的两个必要条件。
+			// 两轴都写清楚：只写 `overflow-y:auto` 时按 CSS Overflow 3，x 轴（visible）会被算成 auto
+			// ⇒ 任何一行不换行的内容都会在栏里挤出一条横向滚动条。
+			'.cbv-col-body{display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-height:0;overflow:hidden auto;padding:8px}',
+			// 看板卡与其余几块共用几何（`.cbv-box`），底色用最淡的中性透明度，两种主题下都能从栏里浮出来。
+			'.cbv-card{cursor:pointer}',
+			// 静止态已经是 border-l2 ⇒ hover 不能只换描边（看不出来），改换底色。
+			'.cbv-card:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+			'.cbv-card-top{display:flex;align-items:center;gap:5px;flex-wrap:wrap}',
+			// 时间那一行：比正文小一档、颜色最轻（它是"什么时候动的"，不是要读的内容）。
+			'.cbv-sub--time{font-size:12px;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-id{font-family:var(--dsh-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:13px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}',
+			'.cbv-chip{font-size:12px;line-height:16px;padding:0 5px;border-radius:4px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			// 徽标三档都用中性底，靠深浅 + 描边样式区分（ok 最实、exception 虚线、bad 实线加粗）。
+			'.cbv-chip--phase{background:var(--cbv-a2)}',
+			// 优先级只给最高两档上色（P0 红 / P1 琥珀），P2/P3 保持中性 —— 满屏强调等于没有强调。
+			'.cbv-chip--p0{background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent);color:var(--cbv-bad-ink);font-weight:600}',
+			'.cbv-chip--p1{background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent);color:var(--cbv-warn-ink)}',
+			'.cbv-chip--exception{background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, transparent);border-style:dashed;color:var(--cbv-warn-ink)}',
+			// 只有"可以动手 / 具备条件"这一类才用 `--ok`（团队任务板的「可认领」）：给绿。
+			'.cbv-chip--ok{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, transparent);color:var(--cbv-ok-ink)}',
+			'.cbv-note--warn{font-weight:600}',
+			// 一句"要动作"的告警（"卡在：…"）：用错误色，但**只是字**（不填底）——
+			// 卡片里最该被一眼看到的句子就是它。
+			'.cbv-note--danger{color:var(--cbv-bad-ink);font-weight:600}',
+			'.cbv-desc{font-size:14px;line-height:1.45;word-break:break-word}',
+			// 折叠卡的任务描述只露两行；点卡片开的浮窗里印全文（不加这个类）。
+			'.cbv-clamp-2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}',
+			'.cbv-sub{font-size:13px;color:var(--dsw-alias-label-tertiary);word-break:break-all}',
+			'.cbv-detail{margin-top:2px;border-top:1px dashed var(--dsw-alias-border-l2);padding-top:5px;display:flex;flex-direction:column;gap:5px}',
+			// 明细块不再自带上限与滚动条：它长就让它长，滚动交给外层。
+			'.cbv-block{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;word-break:break-word;background:var(--cbv-a1);border:1px solid var(--dsw-alias-border-l2);border-radius:5px;padding:6px 7px}',
+			'.cbv-label{font-size:12px;color:var(--dsw-alias-label-tertiary);letter-spacing:.04em}',
+			'.cbv-msg{padding:12px 2px;color:var(--dsw-alias-label-tertiary);font-size:14px}',
+			'.cbv-empty{padding:10px 2px;color:var(--dsw-alias-label-tertiary);font-size:13px;text-align:center}',
+			'.cbv-overlay{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);display:flex;align-items:flex-start;justify-content:center;padding:12vh 24px 24px;animation:cbv-fade .12s ease-out}',
+			'@keyframes cbv-fade{from{opacity:0}to{opacity:1}}',
+			'@keyframes cbv-pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
+			'@media (prefers-reduced-motion:reduce){.cbv-overlay,.cbv-modal{animation:none}.cbv-drop--on,.cbv-btn,.cbv-tab,.cbv-flt-chip,.cbv-mem-kindchip{transition:none}}',
+			// 浮窗与选择框共用**本体半透明菜单**那一层材质：底取 `--dsw-menu-surface-fill`（取不到退回
+			// `--dsw-specific-menu`，再退回 bg-layer-1），模糊取 `--dsw-menu-backdrop-filter`（取不到给保守
+			// blur）—— 半透明而不糊字。**不用** `--dsw-specific-menu` 打头：macOS 深色下宿主把它 override
+			// 成近乎不透明的实底，浮窗 / 失败弹窗会变成黑牌（人的现场图）。
+			'.cbv-modal{background:var(--dsw-menu-surface-fill,var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1)));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));border:1px solid var(--dsw-alias-border-l2);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,.38);width:min(860px,94vw);max-height:86vh;display:flex;flex-direction:column;overflow:hidden;animation:cbv-pop .14s ease-out;outline:none}',
+			'.cbv-modal-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l2);flex:none}',
+			// 浮窗里那句键盘提示：小字、次要色，靠右（`margin-left:auto`）、窄栏时允许换行，不跟按钮抢位置。
+			// 这一行**必须是一行**（现场：窄浮窗里被折成两行，"`Esc` 关"掉到下一行）。
+			// 于是 `nowrap` + 不再限宽到 52%；标题那一格自己有省略号，窄下来先瘦标题、不动这行提示。
+			'.cbv-modal-keys{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);margin-left:auto;text-align:right;white-space:nowrap}',
+			'.cbv-modal-title{flex:1 1 auto;min-width:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			// 顶部锚定（overlay 用 flex-start + 固定 padding-top）：垂直居中会让表头 y 随内容浮动，翻页按钮按不准。
+			'.cbv-modal-body{overscroll-behavior:contain}',
+			'.cbv-modal-actions{display:flex;align-items:center;gap:8px;flex:none}',
+			'.cbv-modal-body{overflow-y:auto;overflow-x:hidden;padding:12px;min-height:0}',
+			'.cbv-modal-body .cbv-card{cursor:default}',
+			// 文件三栏不是对话：用 `:has()` 在本栏在场时收起那对宽度拖拽条（卸载即恢复，纯 CSS）。
+			'[data-conversation-scroll]:has([data-team-ops-pane]) ~ [data-width-handle]{display:none}',
+			// 上下文详情页在**面板内整页**时，宿主那对「对话展示宽度」拖拽条会压在这一页的边上：
+			// 它们不属于这一页，且拖了只会改对话宽度。页级标记只在这一页挂载期间存在 ⇒ 卸载即恢复，
+			// 不用 JS，也不影响别的页面（`:has` 在整个文档上找得到这个标记才收起）。
+			'html:has([data-ctx-page]) [data-width-handle]{display:none}',
+			// 团队状态面板在场时，宿主那对「对话展示宽度」拖拽条会压在面板边上（人要求屏蔽）。
+			'html:has([data-team-ops-pane]) [data-width-handle]{display:none}',
+			'.cbv-msg--error{color:var(--dsw-alias-label-primary);font-weight:600}',
+			// iOS 那种滑块：一个按钮 + 一个 knob；`aria-checked` 表达状态（键盘与读屏都认）。
+			// 成员卡的开关（`.cbv-switch*`）已随成员写面整面撤掉：那一栏现在只读，卡上只留状态词。
+			// 职责：**截断在 CSS**（-webkit-line-clamp）—— 不在 JS 里切字符串，于是"复制"拿到的仍是全文。
+			// 按钮族 disabled 只有一条（在下面基样式旁），这里不再留 `.cbv-btn:disabled` 的第二来源。
+			// 同一类毛病（浮窗里的第二条滚动条）：这块（成员提示词 / 技能正文）**在浮窗主体里**，
+			// 主体已经在滚（`.cbv-modal-body{overflow-y:auto}`）⇒ 这里不再自己限高、自己滚。
+			// 规矩只有一条：**滚动发生在包含头部的那一层**，里面任何块都不自己滚。
+			'.cbv-pre{margin:0;font-family:var(--dsh-font-mono,ui-monospace,Menlo,monospace);font-size:12.5px;white-space:pre-wrap;word-break:break-word}',
+			// ── 输入框工具行那一枚「角色」按钮 + 它的选择框（人的指令：按钮放在**输入框**里；
+			//     结构照本体那个「专家」选择框：搜索 + 按分类分组 + 头像行；材质全取主题的 token）──
+			// 按钮：与本体工具行那枚「+」同形同料（28px 药丸、`--dsw-specific-selector` 的底、圆角 999px）
+			'.cbv-rolepick{position:relative;display:inline-flex;align-items:center}',
+			// **无底色**（人的指令：「「角色」按钮不要背景色，鼠标移上去显示背景色」）：平时是透明的字，
+			// 悬停才浮出那一层交互底 —— 与「工作区内修改」那种"一直有底"的控件区分开。
+			'.cbv-composer-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;background:0 0;color:var(--dsw-alias-label-primary);border:none;border-radius:8px;cursor:pointer;font-size:13px;font-family:inherit;line-height:1;white-space:nowrap}',
+			'.cbv-composer-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,var(--cbv-a2))}',
+			// 按钮上的图标：与头像用同一套描边几何（`currentColor`，14px）。
+			'.cbv-composer-btn .cbv-mp-avatar-svg{width:14px;height:14px;flex:none}',
+			'.cbv-composer-btn:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:1px}',
+			'.cbv-composer-btn:disabled{opacity:.4;cursor:default}',
+			// 选择框：浮在输入框**上方**（fixed 定位 + 打开时按按钮位置算，免得被任何祖先的 overflow 裁掉），
+			// 底与模糊用**本体半透明菜单**那一层材质（`--dsw-menu-surface-fill` + `--dsw-menu-backdrop-filter`）。
+			// 这里**不能用** `--dsw-specific-menu`：macOS 深色下宿主把它 override 成近乎不透明的实底，
+			// 而这枚选择框没有遮罩、直接浮在页面上方 ⇒ 用它会变成一块黑牌，与本体「自动审查」那类菜单不一致。
+			// 浮窗（`.cbv-modal`，含润色失败那枚 `ConfirmDialog`）也用同一层半透明材质；它虽带
+			// `.cbv-overlay` 遮罩，材质口径仍与选择框统一，别再退回那块近乎不透明的底。
+			// **这层必须 portal 到 `document.body`**（渲染处见 `RoleComposerEntry` 的 `portalOf(...)`）：
+			// 输入框那一片在已激活会话下带 `will-change: transform`（宿主的 `.composerSeat`），
+			// 会给 fixed 后代造包含块 ⇒ 不 portal 就会"跟着输入框走"，与按钮错位。
+			'.cbv-rolepick-pop{position:fixed;z-index:80;width:min(300px,70vw);max-height:min(46vh,360px);overflow-y:auto;background:var(--dsw-menu-surface-fill,var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1)));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));border:1px solid var(--dsw-alias-border-l2);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.32);padding:6px}',
+			// 选择框里那个搜索框**照本体的搜索框**：透明底、`.5px` 透明描边、聚焦时描边走主题自己的
+			// `--dsw-alias-state-business-primary`（现场那张图里那圈蓝色聚焦环就是它 —— 这是**本体的输入语言**，
+			// 不是我们加的装饰；**输入语言**只在这一处破例，别再往别处搬 —— 雷达的两条数据系列色是
+			// 人已批准的另一类例外（设计 memory-role-radar-color-001 §四），不在这里开口子）。
+			'.cbv-rolepick-head{position:sticky;top:0;z-index:1;margin:-6px -6px 2px;padding:6px;background:var(--dsw-menu-surface-fill,var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1)));backdrop-filter:var(--dsw-menu-backdrop-filter,blur(40px) saturate(150%));border-radius:12px 12px 0 0}',
+			// **吸顶**（人的指令）：列表再长，搜索框也钉在浮层顶部；负外边距把浮层的 6px 内边距也盖住，
+			// 免得行从上面那条缝里透出来。高度抬到 32px（原来靠 padding 撑着，偏矮），边框 **2px**。
+			'.cbv-rolepick-search{width:100%;height:32px;box-sizing:border-box;background:0 0;border:2px solid transparent;border-radius:var(--dsw-radius-xs);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;padding:0 8px;margin:0;outline:none;font-family:inherit}',
+			'.cbv-rolepick-search::placeholder{color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-rolepick-search:hover{border-color:var(--dsw-alias-border-l2)}',
+			'.cbv-rolepick-search:focus{border-color:var(--dsw-alias-state-business-primary)}',
+			// ── 输入框那一枚「角色」按钮的选择框里那些行（搜索 + 按分类分组 + 头像行；与本体那个
+			//     「专家」选择框同形）：这些 `cbv-picker-*` 只服务输入框那一席 ──
+			// 列表本身只做"选中"，不填色相：选中态用中性实底（与面板其余部分同一套材质）。
+			// 列表**摊平**（本体那个选择框就是不分内层盒子的）：不描边、不铺底，直接排在浮层上。
+			// **只留一条滚动条**（人的现场）：滚动容器是**外层浮层** `.cbv-rolepick-pop`，这一层
+			// **不**再自己滚 —— 那会变成"浮层一根 + 列表一根"两条，而且吸顶的搜索框会跟着内层滚走。
+			// 搜索框要吸顶，滚动就必须发生在**包含它的那一层**（sticky 相对最近的滚动祖先）。
+			'.cbv-picker{margin-top:2px}',
+			'.cbv-picker-group{margin-top:2px}',
+			// 组标题的参数照本体（`groupTitle`：11px / padding 6px 8px / 次要色）。
+			'.cbv-picker-head{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary);padding:4px 6px}',
+			'.cbv-picker-row{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:6px;cursor:pointer}',
+			'.cbv-picker-row:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+			'.cbv-picker-row--on{background:var(--cbv-a4)}',
+			'.cbv-picker-row:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			// 行里的头像：**圆形**、比成员卡小一号（照本体那个选择框；成员卡那边仍是圆角方 —— 两个场景两种形态）。
+			'.cbv-picker-row .cbv-mp-avatar{width:26px;height:26px;border-radius:50%}',
+			'.cbv-picker-row .cbv-mp-avatar-svg{width:15px;height:15px}',
+			'.cbv-picker-text{display:flex;flex-direction:column;gap:1px;min-width:0}',
+			'.cbv-picker-name{font-size:13px;color:var(--dsw-alias-label-primary)}',
+
+			// 一个动作 + 一句注解 + 结果回执的那一行（团队的"启用服务"按钮用它；模块化成一个可复用的行）。
+			'.cbv-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}',
+			// 拖拽区：虚线框 + 居中三行 + 两个文字按钮；边框用主题的输入强调色（非标签色相只有
+			// 输入语言与雷达两条数据系列色，后者见设计 memory-role-radar-color-001 §四）。
+			'.cbv-drop{border:1.5px dashed var(--dsw-alias-state-business-primary);border-radius:8px;background:var(--cbv-a1);padding:24px 16px;text-align:center;display:flex;flex-direction:column;justify-content:center;min-height:176px;box-sizing:border-box}',
+			'.cbv-drop--on{transition:border-color .12s ease-out}',
+			'.cbv-drop--on:hover{background:var(--cbv-a2)}',
+			'.cbv-drop-title{font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+			'.cbv-drop-note{margin-top:4px;font-size:13px;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-drop-acts{margin-top:6px;font-size:13px}',
+			'.cbv-drop-link{background:0 0;border:0;padding:0 2px;font:inherit;color:var(--dsw-alias-label-primary);text-decoration:underline;cursor:pointer}',
+			'.cbv-drop-link:hover{color:var(--dsw-alias-label-primary)}',
+			'.cbv-drop-sep{color:var(--dsw-alias-label-tertiary)}',
+			// 区里那三条"文件要求"：左对齐的小字（贴着拖拽区下缘，读的人先看区里的内容再看它）。
+			'.cbv-drop-req{margin:12px auto 0;max-width:340px;text-align:left;font-size:12px;line-height:1.7;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-notice{margin-top:8px;border-radius:8px;padding:6px 8px;font-size:13px;border:1px solid var(--dsw-alias-border-l2);background:var(--cbv-a1);color:var(--dsw-alias-label-secondary);white-space:pre-wrap}',
+			'.cbv-notice--ok{border-color:var(--dsw-alias-border-l2);background:var(--cbv-a1)}',
+			'.cbv-notice--error{border-color:var(--dsw-alias-border-l2);background:var(--cbv-a2);font-weight:600}',
+			// **按钮族唯一一条基样式**（人 2026-12-06）：动作按钮、筛选 chip（成员分档 / 排序、看板分档）、
+			// 记忆 chip（来源 / 状态 / 类型）共用这一条 —— 尺寸 / 颜色 / 边框 / 圆角 / 光标只有一个来源，
+			// 「与角色 / 导入同款」是靠同一条规则保证的，不是靠两处手抄。chip 只靠 data 与选中修饰类区分语义。
+			'.cbv-btn,.cbv-flt-chip,.cbv-mem-kindchip{appearance:none;flex:none;font-family:inherit;font-size:13px;line-height:22px;padding:0 10px;border-radius:5px;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			// 按钮三档：都不给色相 —— primary 实一点、bad 描边加粗（"这是要动手的那个"靠层次说）。
+			'.cbv-btn--primary{border-color:transparent;background:var(--cbv-a4);color:var(--dsw-alias-label-primary);font-weight:600}',
+			'.cbv-btn--bad{border-color:var(--dsw-alias-border-l2);background:var(--cbv-a1);font-weight:600}',
+			// **选中 / 按下态也只有一份**：tab（aria-selected）、筛选 chip（--on）、记忆 chip（.is-on）同款 ——
+			// 三层底（a3）+ 主字色 + 600 字重 + 透明描边。tab 的行内 style 已删，改由这一条给。
+			'.cbv-tab[aria-selected="true"],.cbv-flt-chip--on,.cbv-mem-kindchip.is-on{border-color:transparent;background:var(--cbv-a3);color:var(--dsw-alias-label-primary);font-weight:600}',
+			'.cbv-btn:disabled,.cbv-btn[disabled],.cbv-flt-chip:disabled,.cbv-mem-kindchip:disabled{opacity:.5;cursor:default}',
+			// 「贴了底的框」那一版**改名**（原来也叫 `.cbv-note`，把上面那条文字样式整个盖掉了）：
+			'.cbv-note--box{min-width:120px;padding:3px 6px;border-radius:5px;border:1px solid var(--dsw-alias-border-l2);background:var(--cbv-a1)}',
+			// 文件文本的 Markdown 渲染：容器关掉 pre-wrap（换行由块结构表达），块与行内元素各给最小样式。
+			'.cbv-md{white-space:normal}',
+			'.cbv-md>:first-child{margin-top:0}',
+			'.cbv-md>:last-child{margin-bottom:0}',
+			'.cbv-md-p{margin:0 0 5px}',
+			'.cbv-md-h{margin:6px 0 4px;line-height:1.35;font-size:14px}',
+			'.cbv-md-list{margin:0 0 5px;padding-left:18px}',
+			'.cbv-md-list li{margin:1px 0}',
+			'.cbv-md-quote{margin:0 0 5px;padding:1px 0 1px 8px;border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary)}',
+			// 代码块换行而不是横向滚（长行一滚就是一条横向滑动栏）。
+			'.cbv-md-table-wrap{margin:0 0 5px;overflow-x:auto}',
+			'.cbv-md-table{border-collapse:collapse;font-size:13px;line-height:1.4}',
+			'.cbv-md-table th,.cbv-md-table td{border:1px solid var(--dsw-alias-border-l2);padding:3px 7px;text-align:left;vertical-align:top}',
+			'.cbv-md-table th{background:var(--cbv-a1);font-weight:600}',
+			'.cbv-md-cell--right{text-align:right}',
+			'.cbv-md-cell--center{text-align:center}',
+			'.cbv-md-pre{margin:0 0 5px;padding:5px 7px;background:var(--cbv-a1);border:1px solid var(--dsw-alias-border-l2);border-radius:6px;white-space:pre-wrap;word-break:break-word}',
+			'.cbv-md-pre code{background:transparent;border:0;padding:0}',
+			'.cbv-md-hr{border:0;border-top:1px solid var(--dsw-alias-border-l2);margin:6px 0}',
+			'.cbv-md a{color:var(--dsw-alias-label-primary);text-decoration:underline;word-break:break-all}',
+			'.cbv-md code{font-family:var(--dsh-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:13px;background:var(--cbv-a2);border:1px solid var(--dsw-alias-border-l2);border-radius:3px;padding:0 3px}',
+			// 这几个位置只做**行内**渲染（`inlineNodes`），外层不挂 `.cbv-md`（挂了会改掉它们的 white-space），
+			// 所以行内代码/粗体的样式在这里单独给一份 —— 与 `.cbv-md code` 同一套观感。
+			'.cbv-modal-keys code,.cbv-mp-field-label code,.cbv-flt-bar code{font-family:var(--dsh-font-mono,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;background:var(--cbv-a2);border:1px solid var(--dsw-alias-border-l2);border-radius:3px;padding:0 3px}',
+			'.cbv-act-err{font-size:13px;color:var(--dsw-alias-label-primary);font-weight:600;flex-basis:100%}',
+			// ── 「成员」块（卡片网格）────────────────────────────────────────────────
+			// 面板是**窄栏**（宽度由壳的拖拽条决定、与视口无关）⇒ 列数交给 `auto-fill` 自己算，
+			// 不写 `@media`、也不量宽：窄了自动落一列，卡片自己断词换行，永不出横向滚动条。
+
+			// 住在视图栏里那一块：撑满剩余高度、清单自己滚（面板定高由量高那一套给，不在这里再猜一个高度）。
+			// 一个块里有"顶部一行 + 一份可伸缩的视图"时用这一层（任务看板那两个来源就是这种）：
+			// 它自己撑满并让里面的视图去滚（`.cbv-root--embed` / `.cbv-board` 都带 `flex:1 1 auto;min-height:0`）。
+			// ── 五块共用的一套「块骨架」──────────────────────────────────────────────
+			//   `.cbv-view` = 块根（竖排、撑满、可伸缩）；`.cbv-view-head` = 块头那一行（内页标题已撤）；
+			//   `.cbv-scroll` = 唯一滚动区；`.cbv-box` = 卡片共用几何（底色各块自己给）。
+			'.cbv-view{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;color:var(--dsw-alias-label-primary);font-size:14px}',
+			'.cbv-view-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;flex:none}',
+			// 五块共用卡片几何：描边用 `border-l2`（`border-l1` 在浅色主题下只有 1.09:1，卡片等于没画）；
+			// 底色也在这条里（`--cbv-a1`），避免"看板卡改过来了、另外两块没改"。
+			'.cbv-box{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:10px 12px;background:var(--cbv-a1)}',
+			// 唯一滚动区：卡区 / 列表在它里面滚（滚动区一多，后半截会被挤出可视区）。
+			'.cbv-scroll{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px}',
+			// 状态标签：底只分档，词面照引擎取值；强调色只用主题三个状态 token 的 16%~18% 淡染。
+			'.cbv-chip--st-todo{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary)}',
+			// 五档状态标签不用色相：底深浅 + 描边样式 + 字重 + 删除线区分；
+			// 待办=描边、进行中=淡底、待验收=淡底+虚线、已完成=实底+加粗、已打回=描边+加粗+划线。
+			'.cbv-chip--st-doing{background:var(--cbv-a4);color:var(--dsw-alias-label-primary);font-weight:600}',
+			// 待验收：**琥珀**（"要人看一眼"）
+			'.cbv-chip--st-verify{background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, transparent);color:var(--cbv-warn-ink)}',
+			// 已完成：**绿**
+			'.cbv-chip--st-done{background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 18%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-success-primary) 45%, transparent);color:var(--cbv-ok-ink);font-weight:600}',
+			// 已打回：**红** + 划掉
+			'.cbv-chip--st-rejected{background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent);border-color:color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent);color:var(--cbv-bad-ink);font-weight:600;text-decoration:line-through}',
+			// 栏头下面那一句（出口准则 / 清单登记状态）：小字、不占满、最多两行。
+			'.cbv-col-note{font-size:12px;line-height:1.45;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+			// 「角色」块里那一段（来源筛选 + 角色卡 + 角色包入口；整块自己滚）。
+			'.cbv-roster{display:flex;flex-direction:column;gap:8px;flex:0 0 auto}',
+
+			'.cbv-roster-card{padding-bottom:0}',
+			// 清单里的名字那一列：与成员卡同款（`.cbv-mp-nameblock`），只是里面装的是 id + 两枚 chip。
+			'.cbv-roster-card .cbv-id{font-size:13px}',
+			// 网格是**栏内滚动的那一层**：`min-height:0` 才压得住内容高，压得住才会滚。
+			// （滚动区那一条见上面的 `.cbv-scroll`：五块共用 —— 卡区自己带 `overflow` 会把后面那节
+			// 挤出可视区，那是现场打回过的一条，所以现在只有"块里一个滚动区"这一种写法。）
+			'.cbv-scroll .cbv-mp-grid{flex:0 0 auto}',
+
+			// 引擎那一轮自己的告警（看板读不到、编号查不到…）：原文透出，**只读**，不换措辞。
+			'.cbv-pane-warn{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary);font-weight:600;overflow-wrap:anywhere;min-width:100%}',
+			// **状态行一律占满整行**（`min-width:100%`）：它们与块标题是同级的读数列 —— 父级是列时本来就各占一行（当前如此）；
+			// 父级若变成 flex 行，这一条保证它们**不会并到标题那一行**。
+			// **不用 `flex-basis:100%`**：在列方向那等于"占满高度"，会把整块撑出一大片空白（现场已踩）。
+			'.cbv-pane-note{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere;min-width:100%}',
+			// **定高一行**：原来高度由内容撑（`padding:8px 0` + 换行），而两档的内容不一样
+			// （团队那一档只有 chip，里程碑那一档多一个下拉 + 一个搜索框）⇒ 切换时整行高度变几个像素，
+			// chip 看起来"上下浮动"（现场原话）。现在行高固定、子项居中，栏里放不下就这一行自己横向滚。
+			// `flex:none` 是必须的：它在 `.cbv-view` 那条 flex 列里，`height` 不是硬下限 —— 面板一矮就会被
+			// 下面 `flex:1 1 auto` 的看板挤成 1–2px（现场：团队那一档只看得到 chip 底部一两个像素）。
+			'.cbv-flt-bar{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;flex:none;height:34px;padding:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;border-top:1px solid var(--dsw-alias-border-l2);border-bottom:1px solid var(--dsw-alias-border-l2)}',
+			// 分档 chip：**没有自己的基样式**（尺寸 / 颜色 / 边框 / 圆角 / hover / focus / disabled 全部来自上面的
+			// `.cbv-btn,.cbv-flt-chip,.cbv-mem-kindchip` 共用条，连 `flex` 都在那一条里）。
+			'.cbv-flt-search{min-width:60px;flex:1 1 180px}',
+			// v4：各页搜索框统一靠左（DOM 顺序不动，只把搜索框排到筛选/按钮之前）。
+			'.cbv-flt-bar>.cbv-flt-search{order:-1}',
+			'.cbv-flt-select{flex:0 0 auto;max-width:190px}',
+			// 两列的算术：设置面板固定 800px − 左侧导航 188px − 内容区左右各 24px = 564px，
+			// 于是 `minmax(250px,1fr)` 恰好落两列（2×250 + 10 的缝 = 510 ≤ 564）；再宽才可能三列。
+			// 卡区：成员 / 技能 / 角色 / 另一处清单共用同一套网格（同一断点、同一间距）。
+			// 下限写 `min(250px,100%)`：面板宽度是拖拽条给的、与视口无关，`@media` 兜不住窄栏 ——
+			// 轨道有 250px 硬下限时，栏一拖窄就横向溢出。
+			'.cbv-mp-grid,.cbv-sk-grid,.cbv-roster-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:10px;align-content:start}',
+			// **卡内不许裁任何一行**（现场：底排那三个按钮被卡边裁掉半截）：所以卡片**不设** `overflow:hidden`，
+			// 靠"卡是 flex 列 + 动作条 `margin-top:auto`"把动作条钉在卡底，圆角由动作条自己那一条兜住。
+			// 成员卡：底色 `layer-1`（贴在面板底上）+ 底下留 0（动作条自己贴到卡底）；几何在 `.cbv-box` 里。
+			'.cbv-mp-card{padding-bottom:0}',
+			// 停用卡**不压整卡透明度**（那会把名字/职责/按钮一起压到 2.53:1）：底淡一格、动作条压一点。
+			'.cbv-mp-card--off{background:var(--cbv-a1)}',
+			'.cbv-mp-card--off .cbv-cardbar{opacity:.7}',
+			'.cbv-mp-top{display:flex;align-items:flex-start;gap:9px}',
+			'.cbv-mp-avatar{flex:0 0 auto;width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:24px;line-height:1;background:var(--cbv-a2);border:1px solid var(--dsw-alias-border-l2)}',
+			// 头像（身份图标）：**图标与底色同一色系**（人 2026-12-01：所有图标要带颜色、色系统一）。
+			// 七档 `avatarTone` 按角色分类归并成四色（人 2026-12-06）：研发/数据=蓝（business）、
+			// 质量=绿（success）、运维/业务=琥珀（warn）、设计/管理=紫（done）；同分类同色，
+			// 全部用宿主已有的 state 色（不新增裸 hex / 新 rgba），底色 = 同色相 14% 透明。
+			// 图标是 18px 描边 SVG，`currentColor` 取该档色相。
+			'.cbv-mp-avatar{color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mp-avatar-svg{display:block;overflow:visible}',
+			'.cbv-mp-avatar-text{font-size:20px;line-height:1}',
+			'.cbv-ctx-avatar{background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}',
+			'.cbv-mp-avatar--eng{color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}',
+			'.cbv-mp-avatar--data{color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent)}',
+			'.cbv-mp-avatar--quality{color:var(--dsw-alias-state-success-primary);background:color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent)}',
+			'.cbv-mp-avatar--ops{color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent)}',
+			'.cbv-mp-avatar--biz{color:var(--dsw-alias-state-warn-primary);background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent)}',
+			'.cbv-mp-avatar--design{color:var(--dsw-alias-state-done-primary);background:color-mix(in srgb, var(--dsw-alias-state-done-primary) 14%, transparent)}',
+			'.cbv-mp-avatar--exec{color:var(--dsw-alias-state-done-primary);background:color-mix(in srgb, var(--dsw-alias-state-done-primary) 14%, transparent)}',
+			'.cbv-mp-nameblock{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}',
+			'.cbv-mp-name-line{display:flex;align-items:baseline;gap:8px;min-width:0}',
+			'.cbv-mp-name{font-size:15px;font-weight:600;overflow-wrap:anywhere;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.cbv-mp-roleid{flex:none;font-family:var(--cbv-font-mono);font-size:12px;line-height:1.4;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+			'.cbv-mp-card{position:relative}',
+			'.cbv-mp-duty{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.cbv-mp-ctx{margin-top:2px}',
+			'.cbv-mp-sub{font-size:12px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}',
+			'.cbv-mp-state{font-size:12px;color:var(--dsw-alias-label-tertiary);align-self:flex-start;margin-top:2px;flex:0 0 auto}',
+			'.cbv-badges{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}',
+			// 筛选行里的那一簇 chip（来源分档就是它）：**不许被压缩**（窄面板时被挤成 0 宽 = "看不到"），也不许内部折行。
+			'.cbv-flt-bar > .cbv-badges{flex:0 0 auto;flex-wrap:nowrap}',
+			'.cbv-badge{font-size:11px;line-height:17px;padding:0 6px;border-radius:4px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			'.cbv-badge--present{background:var(--cbv-a2)}',
+			'.cbv-badge--warn{background:var(--cbv-a1);font-weight:600}',
+			// 职责：**截断在 CSS**（`-webkit-line-clamp`）—— 不在 JS 里切字符串，于是"复制"拿到的仍是全文。
+			'.cbv-mp-duty{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
+			'.cbv-mp-row{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}',
+			'.cbv-mp-key{color:var(--dsw-alias-label-secondary)}',
+			// 底排动作：**标准按钮行**（按钮用与「角色」「导入」同款的 `.cbv-btn`，不再平分通栏）。
+			// `margin-top:auto`：同一行里各卡内容长短不齐时，动作条一律落在**卡底**（不会被内容顶出卡外）。
+			// 底部圆角留在这一条上 —— 卡片已经不裁了，扣角的活由它自己干。
+			'.cbv-cardbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:auto -12px 0;padding:8px 10px;border-top:1px solid var(--dsw-alias-border-l2);border-radius:0 0 10px 10px}',
+			'.cbv-mp-textarea:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			'.cbv-pane-empty{padding:14px 2px;color:var(--dsw-alias-label-tertiary);font-size:13px;text-align:center;border:1px dashed var(--dsw-alias-border-l2);border-radius:8px}',
+			'.cbv-pane-meta{font-size:12px;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere;min-width:100%}',
+			// 对话框里的字段（复用 `.cbv-overlay` / `.cbv-modal` 外壳，只补表单那几行）。
+			'.cbv-modal--members{max-width:min(760px,94vw)}',
+			'.cbv-mp-field{display:flex;flex-direction:column;gap:3px;margin-top:8px}',
+			// 浮窗里的输入框：`.cbv-input` 那条 `flex:1 1 180px` 是给**行内**排布写的 —— 在这里的
+			// 列排布里它会变成"高度 180px 起"，所以就地收回成不伸缩、占满一行。
+			'.cbv-mp-field .cbv-input,.cbv-mp-field .cbv-mp-textarea{flex:0 0 auto;width:100%;box-sizing:border-box}',
+			'.cbv-mp-field-label{font-size:12px;color:var(--dsw-alias-label-tertiary);letter-spacing:.02em}',
+			// 字段下面那一行说明（`.cbv-mp-field-note`）：**一类**，弹窗里所有说明都走它。
+			'.cbv-mp-field-note{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}',
+			'.cbv-mp-field-note+.cbv-mp-field{margin-top:10px}',
+			'.cbv-mp-field-empty{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-tertiary);border:1px dashed var(--dsw-alias-border-l2);border-radius:5px;padding:6px 7px;overflow-wrap:anywhere}',
+			// 多行文本框只此一条（角色 / 成员弹窗共用）：圆角描边底与 `.cbv-input` 一致，高度由 `rows` 决定；
+			// 千万不要挂 `.cbv-input`（`height:26px` 会把 rows=5 的正文压成一行）。
+			'.cbv-mp-textarea{width:100%;box-sizing:border-box;background:var(--cbv-a1);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);border-radius:8px;padding:6px 8px;font-size:13px;line-height:1.5;font-family:inherit;resize:vertical;min-height:40px}',
+			// 成员编辑弹窗撤下之后，`.cbv-mp-check`（那一对复选框）没有使用者了 ⇒ 规则一并删掉。
+			// 极窄视口兜底：列数本来由 `auto-fill` 自己算（面板宽度由壳给），这一条只是不让卡片挤成窄条。
+			'@media (max-width:420px){.cbv-mp-grid,.cbv-sk-grid{grid-template-columns:1fr}}',
+
+			// ── 「技能」块（清单卡片；与成员块共用过滤条 / 徽标 / 底排按钮那几套）────────────────
+			// 这一块是**只读**的：看清单 → 看正文 → 复制。增删启停不在这一栏（那件事有它自己的
+			// 管理面，本插件不造第二份真相：`ctx.skills` 是只读目录，写技能文件是别人家的地盘）。
+
+
+			// 同成员卡：**不裁内容**（卡边永远不能切掉一整行），动作条钉在卡底。
+			'.cbv-sk-card{padding-bottom:0}',
+			'.cbv-sk-name{font-size:15px;font-weight:600;overflow-wrap:anywhere}',
+			// 描述与"什么时候用它"是**两句不同的话**，各占一行、不糊成一段。
+			'.cbv-sk-desc{font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
+			'.cbv-sk-when{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}',
+			'.cbv-modal--skills{max-width:min(860px,94vw)}',
+			// **窄弹窗**（宽度只有这一处正文，几个短弹窗共用这一个类）：写入口（导入 / 新建技能）与
+			// 角色弹窗（添加 / 修改 / 删除）都走它 ⇒ 宽度一致；内容多的两支（查看提示词 / 编辑提示词）
+			// 不加这个类，仍走上面的 860px —— 它们要装长文本。
+			'.cbv-modal--narrow{width:min(520px,92vw);max-width:min(520px,92vw)}',
+
+			// ── 交互改造（task-4）：块壳 / tab / 回执 / 确认 / 骨架 / 小屏与触摸 ─────────────
+			// 一条视觉隐藏：读屏能读到、视觉不占位（加载播报、禁用理由都靠它）。
+			'.cbv-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}',
+			// 保活渲染：非当前块用 `hidden` 隐藏（`display:none` 同时让它不可聚焦）。
+			'.cbv-block-panel{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}',
+			'.cbv-block-panel[hidden]{display:none!important}',
+			// 块切换的 tablist：窄栏横向滚、不换行。
+			'.cbv-tabs{display:inline-flex;align-items:center;gap:4px;flex-wrap:nowrap;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:thin}',
+			'.cbv-tab{flex:0 0 auto}',
+			// 选中态（aria-selected）由按钮族那条共用规则给，这里不再单独写一份。
+			// 块顶回执：成功 / 失败同形不同角色（`role` 与 `data-notice-tone` 见 NoticeBar）。
+			'.cbv-notice--slot{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;flex:none;margin-top:0}',
+			'.cbv-notice-body{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:2px}',
+			'.cbv-notice-btn{align-self:flex-start}',
+			// 确认浮窗：标题 + 正文 + 底部动作区（默认焦点在「取消」）。
+			'.cbv-modal--confirm{width:min(520px,92vw);max-width:min(520px,92vw)}',
+			'.cbv-confirm-title{font-size:15px;font-weight:600;line-height:1.35}',
+			'.cbv-confirm-line{margin-top:8px;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-confirm-actions{padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2);justify-content:flex-end;flex-wrap:wrap}',
+			// 骨架：静态灰块（**不做 shimmer**，与 reduced-motion 无冲突），几何尽量贴真实卡。
+			'.cbv-skel-block{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}',
+			'.cbv-skel{pointer-events:none}',
+			'.cbv-skel-top{display:flex;align-items:flex-start;gap:9px}',
+			'.cbv-skel-avatar{display:block;flex:0 0 auto;width:44px;height:44px;border-radius:10px;background:var(--cbv-a2)}',
+			'.cbv-skel-lines{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px}',
+			'.cbv-skel-line{display:block;height:10px;border-radius:var(--cbv-radius-sm);background:var(--cbv-a2)}',
+			'.cbv-skel-line--title{width:45%;height:14px}',
+			'.cbv-skel-line--body{width:85%}',
+			'.cbv-skel-line--bar{margin-top:6px;width:100%;height:20px;border-radius:var(--cbv-radius-sm)}',
+			'.cbv-skel-chip{display:inline-block;flex:0 0 auto;width:64px;height:20px;border-radius:var(--cbv-radius-pill);background:var(--cbv-a2)}',
+			'.cbv-skel-chip--wide{width:110px}',
+			'.cbv-skel-search{flex:1 1 180px;max-width:240px;height:22px;border-radius:var(--cbv-radius-sm);background:var(--cbv-a2)}',
+			'.cbv-picker-skel{display:flex;flex-direction:column;gap:4px;padding:4px 6px}',
+			'.cbv-picker-skel-row{display:flex;align-items:center;gap:7px}',
+			'.cbv-picker-skel-row .cbv-skel-avatar{width:26px;height:26px;border-radius:50%}',
+			'.cbv-picker-skel-row .cbv-skel-line{flex:1 1 auto}',
+			'.cbv-picker-insert-error{margin-top:6px;padding:8px;display:flex;flex-direction:column;gap:6px;text-align:left}',
+			// 条件不允许（`aria-disabled`）与临时 busy（原生 disabled）在视觉上一致，语义不同。
+			'.cbv-btn[aria-disabled="true"]{opacity:var(--cbv-disabled-opacity);cursor:default}',
+			// 小屏（视口 ≤ 480px，**不假设面板宽度**）：工具栏换行、浮窗内缩、tab 单行横滚、看板栏宽用令牌。
+			'@media (max-width:480px){.cbv-overlay{align-items:stretch;padding:var(--cbv-overlay-inset)}.cbv-modal,.cbv-modal--members,.cbv-modal--skills,.cbv-modal--narrow,.cbv-modal--confirm{width:calc(100vw - var(--cbv-modal-inset));max-width:calc(100vw - var(--cbv-modal-inset));max-height:calc(100dvh - var(--cbv-modal-inset))}.cbv-flt-bar{flex-wrap:wrap;height:auto;min-height:34px;row-gap:6px;padding:4px 0}.cbv-flt-bar>.cbv-badges{flex-wrap:wrap}.cbv-flt-search{flex:1 1 100%}.cbv-tabs{width:100%}.cbv-mp-grid,.cbv-sk-grid,.cbv-roster-grid{grid-template-columns:1fr}.cbv-rolepick-pop{width:min(300px,calc(100vw - var(--cbv-modal-inset)));max-height:var(--cbv-picker-max-h)}}',
+			// 触摸（`pointer: coarse`）：按钮族（动作按钮 + 筛选 chip + 记忆 chip）一律 44px，输入框 40px。
+			'@media (pointer:coarse){.cbv-btn,.cbv-flt-chip,.cbv-mem-kindchip,.cbv-picker-row,.cbv-tab{min-height:var(--cbv-touch-target)}.cbv-input,.cbv-select{min-height:40px;height:auto}}',
+			// ── 输入框「提示词增强」入口（task-7）：只有按钮两态 + 转圈，**没有浮窗** ─────────
+			// 失败不弹界面提示（原因只进 `console.warn` 与 `.cbv-sr-only role=status` 那个读屏节点，
+			// `.cbv-sr-only` 在样式表前部已定义）⇒ 这一节只剩按钮自身与图标动画。
+			'.cbv-polish{position:relative;display:inline-flex;align-items:center}',
+			'.cbv-polish-btn{padding:0 6px}',
+			'.cbv-polish-icon{display:block;width:16px;height:16px;flex:none}',
+			'.cbv-polish-btn[aria-disabled="true"]{opacity:var(--cbv-disabled-opacity,.5);cursor:default}',
+			'.cbv-polish-btn--busy .cbv-polish-icon{animation:cbv-polish-spin .9s linear infinite}',
+			'.cbv-polish-btn--error{color:var(--cbv-bad-ink,var(--dsw-alias-label-secondary))}',
+			'@keyframes cbv-polish-spin{to{transform:rotate(360deg)}}',
+			'@media (prefers-reduced-motion:reduce){.cbv-polish-btn--busy .cbv-polish-icon{animation:none}}',
+
+			// ── 成员卡「上下文占用」常驻行（design-member-context-002 §三）────────────────
+			// v2 起它的语义是**入口**：点它（或整卡）打开面板内整页的上下文详情（003 §⑥）。
+			// 视觉几何沿用 002 的规格；明细区（`.cbv-mp-ctx-detail`）已随 v2 废弃，不在这里出现。
+			'.cbv-mp-ctx{display:flex;align-items:center;gap:var(--cbv-space-sm);width:100%;min-height:var(--cbv-control-xs);margin:0;padding:var(--cbv-space-2xs) 0;border:0;border-radius:var(--cbv-radius-sm);background:transparent;color:inherit;font-family:inherit;text-align:left;cursor:pointer;transition:background var(--cbv-dur-base) var(--cbv-ease)}',
+			'.cbv-mp-ctx:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+			'.cbv-mp-ctx:hover .cbv-mp-ctx-label,.cbv-mp-ctx:hover .cbv-mp-ctx-state{color:var(--dsw-alias-label-primary)}',
+			'.cbv-mp-ctx:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			'.cbv-mp-ctx[disabled]{opacity:var(--cbv-disabled-opacity);cursor:default}',
+			'.cbv-mp-ctx[disabled]:hover{background:transparent}',
+			'.cbv-mp-ctx[disabled]:hover .cbv-mp-ctx-label,.cbv-mp-ctx[disabled]:hover .cbv-mp-ctx-state{color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mp-ctx-label{flex:0 0 auto;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			'.cbv-mp-ctx-pct{flex:0 0 auto;font-size:var(--cbv-font-sm);font-weight:var(--cbv-weight-strong);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}',
+			'.cbv-mp-ctx-nums{flex:0 0 auto;display:inline-flex;align-items:baseline;gap:4px}',
+			'.cbv-mp-ctx-suffix{font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+			'.cbv-mp-ctx-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mp-ctx-sep{flex:0 0 auto;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mp-ctx-bar{flex:1 1 40px;min-width:32px;height:4px;display:flex;gap:1px;border-radius:var(--cbv-radius-pill);background:var(--cbv-a2);overflow:hidden}',
+			'.cbv-mp-ctx-seg{flex:none;min-width:2px;height:100%;border-radius:1px}',
+			'.cbv-mp-ctx-caret{flex:0 0 auto;margin-left:auto;font-size:var(--cbv-font-xs);line-height:1;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mp-card--entry{cursor:pointer}',
+			'@media (pointer:coarse){.cbv-mp-ctx{min-height:var(--cbv-touch-target)}}',
+			'@media (prefers-reduced-motion:reduce){.cbv-mp-ctx{transition:none}}',
+
+			// ── tab 行右端：智能体团队开 / 关（design-member-context-004 §九.1）──────────
+			// 它是**动作不是 tab**：不在 tablist 里、不设 `role=tab` / `aria-selected`。
+			// 关闭态刻意无边框（`.cbv-svc-quiet`），免得被读成第五枚 tab 或一枚筛选 chip。
+			'.cbv-svc-toggle{margin-left:auto}',
+			'.cbv-svc-toggle.cbv-svc-quiet{border-color:transparent;color:var(--dsw-alias-label-secondary)}',
+
+			// ── 成员上下文详情页（design-member-context-004 §四.2）────────────────────────
+			// 面板内整页：`.cbv-view` 的兄弟位、常规流、不 portal / 不新增 z-index / 不 fixed。
+			// 断点用**容器查询**（面板宽度由宿主拖拽条决定，`@media` 猜不到）。
+			// 详情页与上方 tab 行之间要有分隔线（列表态那条线来自筛选条的 border-top；页面态原先没有）。
+			// v3.3 舞台：列表与页面**同一 grid 单元格**（页面 DOM 在后自然覆盖；不 position / 不 z-index）。
+			// 列表让位用 opacity + pointer-events + inert/aria-hidden（**不 display:none**：会丢 scrollTop）。
+			'.cbv-ctx-stage{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1 1 auto;min-height:0;min-width:0}',
+			'.cbv-ctx-stage > .cbv-ctx-stage-list,.cbv-ctx-stage > .cbv-ctx-page{grid-area:1/1;min-width:0;min-height:0}',
+			'.cbv-ctx-stage-list{transition:opacity 60ms var(--cbv-ease)}',
+			'.cbv-ctx-stage[data-ctx-open="true"] .cbv-ctx-stage-list{opacity:0;pointer-events:none}',
+			// 关闭：列表晚于页面收拢（100ms）再渐显，避免两套文字叠着。
+			'.cbv-ctx-stage[data-ctx-open="false"] .cbv-ctx-stage-list{opacity:1;transition:opacity 60ms var(--cbv-ease)}',
+			'.cbv-ctx-stage[data-ctx-motion="opening"],.cbv-ctx-stage[data-ctx-motion="closing"]{pointer-events:none}',
+			// v3.3：取消 3D 透视/旋转；转场全由 JS 逐段写 inline transform/opacity（只动这两样）。
+			'.cbv-ctx-page{container-type:inline-size;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;border-top:1px solid var(--dsw-alias-border-l2);padding-top:6px;will-change:transform,opacity}',
+			'.cbv-ctx-page:focus{outline:none}',
+			'.cbv-ctx-flip{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0}',
+			'.cbv-ctx-page-head{display:flex;align-items:center;gap:8px;flex:none;min-width:0}',
+			// 页头只留一个「‹」返回（人要求 2026-12-01）：方角按钮，与卡片动作条同款 hover。
+			'.cbv-ctx-page-back{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-size:18px;line-height:1;cursor:pointer}',
+			'.cbv-ctx-page-back:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+			'.cbv-ctx-page-back:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:1px}',
+			'.cbv-ctx-head-btn{height:28px;line-height:26px}',
+			'.cbv-ctx-avatar{flex:none;width:24px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;border:1px solid var(--dsw-alias-border-l2)}',
+			'.cbv-ctx-avatar svg{display:block;width:14px;height:14px}',
+			'.cbv-ctx-headmain{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}',
+			'.cbv-ctx-title{margin:0;font-size:var(--cbv-font-lg);line-height:var(--cbv-leading-tight);font-weight:var(--cbv-weight-strong);color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			'.cbv-ctx-title:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:2px}',
+			'.cbv-ctx-head-actions{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}',
+			'.cbv-ctx-page-stale{flex:none;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-primary);font-weight:var(--cbv-weight-strong);overflow-wrap:anywhere}',
+			'.cbv-ctx-page-summary{display:flex;flex-direction:column;gap:6px;flex:none}',
+			'.cbv-ctx-sum-line{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}',
+			'.cbv-ctx-pct{font-size:var(--cbv-font-lg);font-weight:var(--cbv-weight-strong);line-height:var(--cbv-leading-tight);color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}',
+			'.cbv-ctx-used{font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			'.cbv-ctx-bar{height:8px;display:flex;gap:1px;border-radius:var(--cbv-radius-pill);background:var(--cbv-a2);overflow:hidden}',
+			'.cbv-ctx-bar-seg{flex:none;min-width:2px;height:100%;border-radius:1px}',
+			'.cbv-ctx-asof{font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			// ── v3.1 主从联动：左栏七行 tablist / 右栏唯一 tabpanel（005 §九.3 原地替换）──
+			// 左栏在容器窄到单列时仍渲染（≤420 由容器查询按 `data-ctx-pane` 两态切换）。
+			'.cbv-ctx-page-main{display:grid;grid-template-columns:200px 1fr;gap:10px;flex:1 1 auto;min-height:0;overflow:hidden}',
+			// 非主从态（L1/L2/L3/载入中）：单列正文，不画左栏。
+			'.cbv-ctx-page-main--plain{grid-template-columns:1fr}',
+			'.cbv-ctx-plain{display:flex;flex-direction:column;min-height:0;overflow:auto;padding:6px 2px 0;scrollbar-width:thin}',
+			'.cbv-ctx-toc{display:flex;flex-direction:column;gap:0;min-height:0;overflow:auto;padding-right:8px;border-right:1px solid var(--dsw-alias-border-l2);scrollbar-width:thin}',
+			'.cbv-ctx-toc-item{appearance:none;display:flex;align-items:center;gap:6px;width:100%;min-height:32px;margin:0;padding:5px 6px 5px 8px;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);text-align:left;cursor:pointer;transition:background var(--cbv-dur-fast) var(--cbv-ease)}',
+			'.cbv-ctx-toc-item:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+			'.cbv-ctx-toc-item[aria-selected="true"]{background:var(--cbv-a3);color:var(--dsw-alias-label-primary);font-weight:var(--cbv-weight-strong);box-shadow:inset 2px 0 0 var(--dsw-alias-label-secondary)}',
+			'.cbv-ctx-toc-item:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			'.cbv-ctx-toc-sw{flex:none;width:8px;height:8px;border-radius:2px}',
+			'.cbv-ctx-toc-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			'.cbv-ctx-toc-count{flex:none;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			'.cbv-ctx-toc-token{flex:none;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}',
+			'.cbv-ctx-toc-pct{flex:none;min-width:30px;text-align:right;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			// 右栏
+			'.cbv-ctx-detail{display:flex;flex-direction:column;min-height:0;overflow:hidden}',
+			'.cbv-ctx-backlist{display:none;align-self:flex-start;margin:0 0 6px}',
+			'.cbv-ctx-detail-head{display:flex;align-items:baseline;gap:8px;flex:none;padding:2px 2px 8px;border-bottom:1px solid var(--dsw-alias-border-l2)}',
+			'.cbv-ctx-detail-sw{flex:none;width:8px;height:8px;border-radius:2px}',
+			'.cbv-ctx-detail-name{flex:1 1 auto;min-width:0;margin:0;font-size:var(--cbv-font-base);line-height:var(--cbv-leading-normal);font-weight:var(--cbv-weight-strong);color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			'.cbv-ctx-detail-count,.cbv-ctx-detail-token{flex:none;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}',
+			'.cbv-ctx-detail-share{flex:none;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			'.cbv-ctx-detail-digest{flex:none;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}',
+			'.cbv-ctx-detail-body{display:flex;flex-direction:column;min-height:0;overflow:auto;padding:6px 2px 0;scrollbar-width:thin}',
+			// 逐项行（v2 §4.1 的规则在 v3 原地替换时被漏掉，真机表现为整行文字挤在一起）
+			'.cbv-ctx-item{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-secondary)}',
+			'.cbv-ctx-item-text{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			'.cbv-ctx-item-meta{flex:none;font-size:var(--cbv-font-xs);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			'.cbv-ctx-kind{flex:none;font-size:var(--cbv-font-xs);line-height:17px;padding:0 6px;border-radius:4px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			'.cbv-ctx-tool{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:baseline;min-width:0;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal)}',
+			'.cbv-ctx-tool-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--cbv-font-mono);color:var(--dsw-alias-label-primary)}',
+			'.cbv-ctx-tool-token,.cbv-ctx-tool-calls{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+			'.cbv-ctx-more{align-self:flex-start;margin-top:4px}',
+			'.cbv-ctx-empty{font-size:var(--cbv-font-md);line-height:1.6;color:var(--dsw-alias-label-secondary);padding:10px 0}',
+			// 系统提示预览 / 全文
+			'.cbv-ctx-preview{margin:2px 0 0;padding:2px 0 2px 8px;border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:var(--cbv-font-sm);line-height:1.6;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
+			'.cbv-ctx-preview-note{margin:4px 0 0;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-ctx-action{align-self:flex-start;margin-top:2px}',
+			'.cbv-ctx-fulltext{display:flex;flex-direction:column;gap:6px;margin:4px 0 0}',
+			'.cbv-ctx-fulltext[hidden]{display:none}',
+			'.cbv-ctx-fulltext-note{font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-ctx-fulltext-body{max-width:72ch;margin:0;font-size:var(--cbv-font-md);line-height:1.6;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere}',
+			'.cbv-ctx-skel{height:10px;border-radius:3px;background:var(--cbv-a2)}',
+			// 缺席成员：P19 那句较长，允许两行（不截成省略号）。
+			'.cbv-mp-ctx[data-mem-ctx="absent-ended"] .cbv-mp-ctx-state{white-space:normal;overflow:visible;text-overflow:clip}',
+			// 421–899：左栏两行网格（四件仍全在）
+			'@container (min-width:421px) and (max-width:899px){.cbv-ctx-toc-item{display:grid;grid-template-columns:8px minmax(0,1fr) auto;column-gap:6px;row-gap:2px;align-items:baseline}.cbv-ctx-toc-sw{grid-column:1;grid-row:1}.cbv-ctx-toc-name{grid-column:2;grid-row:1}.cbv-ctx-toc-pct{grid-column:3;grid-row:1}.cbv-ctx-toc-count{grid-column:2;grid-row:2}.cbv-ctx-toc-token{grid-column:3;grid-row:2;text-align:right}}',
+			// ≥900：宽左栏；注意：容器查询一律放在基础规则之后（同权重后写者胜）
+			'@container (min-width:900px){.cbv-ctx-page-main{grid-template-columns:260px 1fr}}',
+			// ≤420：两级（列表 ↔ 详情）
+			'@container (max-width:420px){.cbv-ctx-page-main{grid-template-columns:1fr}.cbv-ctx-toc{border-right:0;padding-right:0}.cbv-ctx-flip[data-ctx-pane="list"] .cbv-ctx-detail{display:none}.cbv-ctx-flip[data-ctx-pane="detail"] .cbv-ctx-toc{display:none}.cbv-ctx-flip[data-ctx-pane="detail"] .cbv-ctx-backlist{display:inline-flex}}',
+			'@container (max-width:640px){.cbv-ctx-detail-digest{display:none}}',
+			'@media (pointer:coarse){.cbv-ctx-toc-item{min-height:var(--cbv-touch-target)}}',
+			'@media (prefers-reduced-motion:reduce){.cbv-ctx-page,.cbv-ctx-flip,.cbv-ctx-stage-list,.cbv-ctx-stage *{transition:none!important}}',
+			'.cbv-ctx-page.is-animating{pointer-events:none}',
+			// ── 逐项行（v3.2 可折叠）：行间 1px 发丝线、展开详情同卡（不弹层）──────────
+			'.cbv-ctx-row-item{display:flex;flex-direction:column;flex:none;border-top:1px solid var(--dsw-alias-border-l2)}',
+			'.cbv-ctx-row-item:first-child{border-top:0}',
+			'.cbv-ctx-row{appearance:none;display:flex;align-items:baseline;gap:8px;width:100%;min-height:32px;margin:0;padding:7px 6px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:var(--cbv-font-sm);line-height:var(--cbv-leading-normal);text-align:left;cursor:pointer;transition:background var(--cbv-dur-fast) var(--cbv-ease),color var(--cbv-dur-fast) var(--cbv-ease)}',
+			'.cbv-ctx-row:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+			'.cbv-ctx-row:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			'.cbv-ctx-row[aria-expanded="true"]{background:var(--cbv-a1);box-shadow:inset 2px 0 0 var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-primary)}',
+			'.cbv-ctx-row--static{cursor:default}',
+			// 工具定义段：59 行以上的密集列表，行高比可展开行收一档（人反馈「上下行过宽」）。
+			'.cbv-ctx-row--dense{padding:3px 6px;min-height:24px}',
+			'.cbv-ctx-row--static:hover{background:transparent;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-ctx-row-text{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			'.cbv-ctx-row-meta{flex:none;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+			'.cbv-ctx-row-caret{flex:none;font-size:var(--cbv-font-xs);line-height:1;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-ctx-row-detail{display:flex;flex-direction:column;gap:6px;padding:2px 6px 10px 16px;margin-left:2px;border-left:2px solid var(--dsw-alias-border-l2)}',
+			'.cbv-ctx-row-detail[hidden]{display:none}',
+			'.cbv-ctx-detail-text{margin:0;font-size:var(--cbv-font-sm);line-height:1.6;color:var(--dsw-alias-label-secondary);white-space:pre-wrap;overflow-wrap:anywhere;max-width:72ch}',
+			'.cbv-ctx-detail-label{font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-ctx-detail-note{font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal);color:var(--dsw-alias-label-tertiary)}',
+			// 工具定义展开区（HD-053）：参数表固定宽度 + 单元格可换行 ⇒ 面板宽度内**不横向滚动**；色只用既有 token。
+			'.cbv-ctx-params{width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse;margin:2px 0 0;font-size:var(--cbv-font-xs);line-height:var(--cbv-leading-normal)}',
+			'.cbv-ctx-params th,.cbv-ctx-params td{padding:3px 8px 3px 0;text-align:left;vertical-align:top;overflow-wrap:anywhere}',
+			'.cbv-ctx-params th{padding-top:2px;padding-bottom:2px;border-bottom:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary);font-weight:var(--cbv-weight-regular)}',
+			'.cbv-ctx-params th:nth-child(1){width:25%}',
+			'.cbv-ctx-params th:nth-child(2){width:22%}',
+			'.cbv-ctx-params th:nth-child(3){width:10%}',
+			'.cbv-ctx-params th:last-child,.cbv-ctx-params td:last-child{padding-right:0}',
+			'.cbv-ctx-param-name{font-family:var(--cbv-font-mono);color:var(--dsw-alias-label-primary)}',
+			'.cbv-ctx-param-type,.cbv-ctx-param-desc{color:var(--dsw-alias-label-secondary)}',
+			'.cbv-ctx-param-desc{white-space:pre-wrap}',
+			'.cbv-ctx-param-req{white-space:nowrap;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-ctx-param-child td{padding-top:1px;padding-bottom:1px}',
+			'.cbv-ctx-param-child td:first-child{padding-left:12px}',
+			'.cbv-ctx-param-child .cbv-ctx-param-name{color:var(--dsw-alias-label-secondary)}',
+			'.cbv-ctx-param-child .cbv-ctx-param-type{color:var(--dsw-alias-label-tertiary)}',
+			// 深色档：不换色，左条 2px→3px
+			'@media (prefers-color-scheme:dark){.cbv-ctx-row[aria-expanded="true"]{box-shadow:inset 3px 0 0 var(--dsw-alias-label-tertiary)}}',
+			'@media (prefers-reduced-motion:reduce){.cbv-ctx-row{transition:none}}',
+			'@container (max-width:420px){.cbv-ctx-row-seq{display:none}.cbv-ctx-row-detail{padding-left:8px}}',
+			// ── 记忆块────────────────────────────────────────────────
+			'.cbv-mem-stats{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:var(--cbv-font-sm);color:var(--dsw-alias-label-secondary);align-items:baseline}',
+			'.cbv-mem-stats b{color:var(--dsw-alias-label-primary);font-weight:var(--cbv-weight-strong);font-variant-numeric:tabular-nums}',
+			'.cbv-mem-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin:10px 0}',
+			'.cbv-mem-card{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-l1);padding:10px;display:flex;flex-direction:column;gap:6px;min-width:0}',
+			'.cbv-mem-card-top{display:flex;align-items:center;gap:7px;font-size:var(--cbv-font-sm);color:var(--dsw-alias-label-secondary);min-width:0}',
+			'.cbv-mem-card-top .cbv-avatar{width:24px;height:24px;border-radius:6px}',
+			'.cbv-mem-score{display:flex;align-items:baseline;gap:6px}',
+			'.cbv-mem-score b{font-size:20px;line-height:1;font-weight:var(--cbv-weight-strong);font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}',
+			'.cbv-mem-score span{font-size:var(--cbv-font-xs);color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-bar{height:4px;border-radius:99px;background:var(--cbv-a2);overflow:hidden}',
+			'.cbv-mem-bar i{display:block;height:100%;background:var(--cbv-a4);border-radius:99px}',
+			'.cbv-mem-sub{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:var(--cbv-font-xs);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			'.cbv-mem-section{margin-top:12px}',
+			'.cbv-mem-section h4{margin:0 0 6px;font-size:var(--cbv-font-sm);font-weight:var(--cbv-weight-strong);color:var(--dsw-alias-label-primary)}',
+			'.cbv-mem-list{display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-l1)}',
+			'.cbv-mem-row{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-top:1px solid var(--dsw-alias-border-l2);min-width:0}',
+			'.cbv-mem-row:first-child{border-top:0}',
+			'.cbv-mem-kind{flex:none;width:6px;height:6px;border-radius:50%;margin-top:6px;background:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-kind.pitfall{background:var(--cbv-a2)}',
+			'.cbv-mem-kind.decision{background:var(--cbv-a3)}',
+			'.cbv-mem-kind.convention{background:var(--cbv-a4)}',
+			'.cbv-mem-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px}',
+			'.cbv-mem-text{font-size:var(--cbv-font-sm);line-height:1.5;color:var(--dsw-alias-label-primary);overflow-wrap:anywhere}',
+			'.cbv-mem-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--cbv-font-xs);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			'.cbv-mem-badge{display:inline-flex;align-items:center;height:17px;padding:0 5px;border:1px solid var(--dsw-alias-border-l2);border-radius:4px;font-size:10px;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mem-side{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:3px;font-size:var(--cbv-font-xs);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			'.cbv-mem-empty{padding:14px 10px;font-size:var(--cbv-font-sm);color:var(--dsw-alias-label-tertiary);text-align:center}',
+			// 滚动加载（H1）：列表底部 1px 哨兵（视觉不可见，只给 IntersectionObserver 观察）。
+			'.cbv-mem-sentinel{width:100%;height:1px}',
+			// 追加条数的读屏公告：视觉隐藏（不占位），语义由节点上的 role=status + aria-live=polite 承担。
+			'.cbv-mem-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}',
+			'.cbv-mem-error{padding:10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--cbv-a1);color:var(--dsw-alias-label-secondary);font-size:var(--cbv-font-sm);line-height:1.5}',
+			// v4 角色卡：卡底不放三键；卡点击 = 修改，右上 ⋯ = 导出/下架。
+			'.cbv-roster-card{position:relative}',
+			'.cbv-roster-card .cbv-desc{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
+			// v0.28 技能卡：网格卡片（头像/图标 + 名字/路径 + 描述 + 徽标 + 卡底三枚动作）。
+			'.cbv-sk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:10px;align-content:start}',
+			'.cbv-sk-card{padding-bottom:0}',
+			'.cbv-sk-top{display:flex;align-items:flex-start;gap:9px;min-width:0}',
+			'.cbv-sk-textcol{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}',
+			'.cbv-sk-nameline{display:flex;align-items:baseline;gap:8px;min-width:0}',
+			'.cbv-sk-name{font-size:15px;font-weight:600;line-height:1.3;color:var(--dsw-alias-label-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.cbv-sk-icon{flex:none;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2)}',
+			'.cbv-sk-icon svg{display:block;width:20px;height:20px}',
+			'.cbv-sk-icon:not([class*="cbv-mp-avatar--"]){color:var(--dsw-alias-label-secondary);background:var(--cbv-a2)}',
+			'.cbv-sk-desc{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}',
+			'.cbv-sk-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}',
+			'.cbv-sk-badge{flex:none;font-size:11px;line-height:17px;padding:0 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:4px;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			'.cbv-sk-badge--files{color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-sk-actions{justify-content:flex-start}',
+
+			// ── 成员栏：行式列表（v4，参考图 2026-12-01）────────────────────────────
+			// 整宽行 + 发丝线；无卡间距/圆角；悬停与聚焦行淡底 + 左侧 3px 强调条。
+			'.cbv-mp-listwrap{display:flex;flex-direction:column;gap:8px;min-height:0;container-type:inline-size}',
+			'.cbv-mp-list{border:1px solid var(--dsw-alias-border-l2);border-radius:12px;overflow:hidden;background:var(--cbv-a1)}',
+			'.cbv-mp-row-item{border-top:1px solid var(--dsw-alias-border-l2)}',
+			'.cbv-mp-row-item:first-child{border-top:0}',
+			'.cbv-mp-row{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:88px;padding:12px 16px;cursor:pointer;transition:background var(--cbv-dur-fast) var(--cbv-ease)}',
+			'.cbv-mp-row:hover{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 3px 0 0 var(--dsw-alias-label-tertiary)}',
+			'.cbv-mp-row:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			'.cbv-mp-row-avatar{flex:none;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}',
+			'.cbv-mp-row-avatar svg{display:block;width:20px;height:20px}',
+			'.cbv-mp-row-main{flex:1 1 200px;min-width:0;display:flex;flex-direction:column;gap:5px}',
+			'.cbv-mp-row-title{display:flex;align-items:baseline;gap:8px;min-width:0}',
+			'.cbv-mp-row-name{font-size:18px;font-weight:var(--cbv-weight-strong);line-height:1.25;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			'.cbv-mp-row-role{font-family:var(--cbv-font-mono);font-size:12px;line-height:1.4;color:var(--dsw-alias-label-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+			'.cbv-mp-row-sub{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mp-badge{flex:none;font-size:11px;line-height:17px;padding:0 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:4px;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			'.cbv-mp-badge--warn{border-color:var(--cbv-warn-ink);color:var(--cbv-warn-ink)}',
+			'.cbv-mp-badge--bad{border-color:var(--cbv-bad-ink);color:var(--cbv-bad-ink)}',
+			'.cbv-mp-row-duty{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+			'.cbv-mp-row-side{flex:0 1 auto;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin-left:auto}',
+			'.cbv-mp-run{display:flex;align-items:center;gap:6px;flex:none;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap}',
+			'.cbv-mp-run-dot{width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mp-run--ok .cbv-mp-run-dot{background:var(--dsw-alias-state-success-primary)}',
+			'.cbv-mp-run--bad .cbv-mp-run-dot{background:var(--dsw-alias-state-error-primary)}',
+			'.cbv-mp-context{flex:none;display:flex;flex-direction:column;gap:4px;width:140px;min-width:0;appearance:none;padding:2px 6px;margin:0;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:right;cursor:pointer}',
+			'.cbv-mp-context:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+			'.cbv-mp-context:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:1px}',
+			'.cbv-mp-context:disabled{cursor:default}',
+			'.cbv-mp-context:disabled:hover{background:transparent}',
+			'.cbv-mp-context-line{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;line-height:1.3;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+			'.cbv-mp-context-nums{display:inline-flex;align-items:baseline;gap:4px;flex:none}',
+			'.cbv-mp-context-pct{font-size:12px;font-weight:var(--cbv-weight-strong);color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}',
+			'.cbv-mp-context-suffix{font-size:11px;line-height:1.3;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+			'.cbv-mp-context-state{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mp-context-bar{display:flex;gap:1px;height:6px;border-radius:var(--cbv-radius-pill);background:var(--cbv-a2);overflow:hidden}',
+			'.cbv-mp-context-seg{flex:none;min-width:2px;height:100%;border-radius:1px}',
+			'.cbv-mp-footnote{display:flex;align-items:center;gap:6px;padding:2px 4px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mp-footnote-icon{width:13px;height:13px;flex:none;color:var(--dsw-alias-state-success-primary)}',
+			// 窄档：右侧三件折到第二行整宽，不横向溢出（不靠固定宽度猜面板宽）。
+			'@container (max-width:520px){.cbv-mp-row{padding:10px 12px}.cbv-mp-row-side{flex:1 1 100%;margin-left:0;justify-content:flex-start}.cbv-mp-context{flex:1 1 120px;width:auto}.cbv-mp-row-duty{white-space:normal}}',
+			// ── 记忆页（v4 原型）：四张成熟度卡 + chips + 条目列表 + 右侧候选队列 ──────────
+			'.cbv-mem-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px;margin-bottom:8px}',
+			// 修订 R3（design-memory-role-card-layout-002）：卡级响应式 —— button 自身作 query container（边框/内边距归零，量到的就是卡宽），视觉与两列布局在 .cbv-mem-tile-inner；卡宽 <340 切窄卡（112 雷达 / 124 高）。
+			'.cbv-mem-tile{display:block;width:100%;min-width:0;padding:0;border:0;background:none;appearance:none;container-type:inline-size;cursor:pointer;font-family:inherit;font-size:inherit;text-align:left;color:inherit}',
+			'.cbv-mem-tile-inner{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:12px;align-items:stretch;padding:5px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:var(--cbv-a1);min-width:0}',
+			'.cbv-mem-tile-main{display:flex;flex-direction:column;justify-content:space-between;gap:6px;min-width:0;height:128px}',
+			// 人 2026-12-02：角色卡整张可点（筛选用）⇒ hover / 选中态落在 inner 的描边与底上；焦点框仍在整卡按钮。
+			'.cbv-mem-tile:hover .cbv-mem-tile-inner{border-color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-tile:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:2px}',
+			'.cbv-mem-tile.is-on .cbv-mem-tile-inner{background:var(--cbv-a3);border-color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-tile-top{display:flex;align-items:center;gap:6px;min-width:0;height:22px;font-size:11px;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mem-tile-avatar{flex:none;display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2)}',
+			'.cbv-mem-tile-avatar svg{display:block;width:12px;height:12px}',
+			'.cbv-mem-tile-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:600}',
+			'.cbv-mem-tile-score{display:flex;align-items:baseline;gap:8px;min-width:0;min-height:30px}',
+			'.cbv-mem-tile-score-label{font-size:10px;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-tile-score b{font-family:var(--cbv-font-mono);font-size:26px;line-height:1;font-weight:650;letter-spacing:-.03em;color:var(--dsw-alias-label-primary)}',
+			'.cbv-mem-tile-chip{flex:none;font-size:8.5px;line-height:15px;padding:0 5px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+			// 成熟度雷达：R2 右列 128×128；viewBox 仍 100（等比 1.28），描边/字号按 1.28 反算保持观感；不接指针事件。
+			'.cbv-mem-tile-radar{position:relative;width:128px;height:128px;align-self:center;pointer-events:auto;cursor:help;line-height:0}',
+			// 雷达 tooltip（自定义浮层）：右对齐浮在雷达上方，不接指针事件；300ms 驻留后 data-on=1 显示。
+			'.cbv-radar-tip{position:absolute;right:0;bottom:calc(100% + 6px);z-index:5;width:max-content;max-width:320px;padding:6px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base,var(--cbv-a3));box-shadow:0 4px 14px rgba(0,0,0,.28);font-size:11px;line-height:1.5;color:var(--dsw-alias-label-primary);text-align:left;opacity:0;pointer-events:none;transition:opacity .08s ease}',
+			'.cbv-radar-tip div{white-space:nowrap}',
+			'.cbv-radar-tip[data-on="1"]{opacity:1}',
+			'.cbv-radar-tip--floating{position:fixed;right:auto;bottom:auto;z-index:9999}',
+			'.cbv-mem-tile-radar svg{display:block;width:100%;height:100%;overflow:visible}',
+			'.cbv-radar-grid{fill:none;stroke:var(--dsw-alias-border-l2);stroke-width:.78}',
+			'.cbv-radar-axis{stroke:var(--cbv-a2);stroke-width:.78}',
+			// 两个系列各一个 polygon：S1 实色面积 + 实线；S2 极淡面积 + 琥珀虚线（第二编码是线型，不只靠颜色）。
+			'.cbv-radar-shape{fill:var(--cbv-viz-role-fill);stroke:var(--cbv-viz-role);stroke-width:.98;stroke-linejoin:round}',
+			'.cbv-radar-team{fill:var(--cbv-viz-team-fill);stroke:var(--cbv-viz-team);stroke-width:.86;stroke-dasharray:2.6 2;stroke-linejoin:round}',
+			'.cbv-radar-dot,.cbv-radar-zero{fill:var(--cbv-viz-role)}',
+			'.cbv-radar-label{font-size:9px;fill:var(--dsw-alias-label-secondary)}',
+			'.cbv-mem-tile-sub{border-top:1px solid var(--dsw-alias-border-l2);padding-top:5px;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:9.5px;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-tile-sub span{display:inline-flex;align-items:baseline;gap:3px;line-height:15px;white-space:nowrap}',
+			'.cbv-mem-tile-sub b{font-family:var(--cbv-font-mono);font-size:11px;font-weight:500;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}',
+			// 窄卡（卡宽 280–339）：query 作用在 button 的后代上（container 自身不可自调）；两列 128 → 112、gap 12 → 10、字号缩一档、指标仍一行（gap 5、可 wrap）。
+			'@container (max-width:339px){.cbv-mem-tile-inner{grid-template-columns:minmax(0,1fr) 112px;gap:10px}.cbv-mem-tile-main{height:112px}.cbv-mem-tile-name{font-size:12px}.cbv-mem-tile-score b{font-size:24px}.cbv-mem-tile-chip{font-size:8px;line-height:14px;padding:0 4px}.cbv-mem-tile-sub{padding-top:4px;gap:6px;font-size:9px}.cbv-mem-tile-sub b{font-size:10.5px}.cbv-mem-tile-radar{width:112px;height:112px}}',
+
+			'.cbv-mem-chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}',
+			// 记忆 chip 同样没有自己的基样式：尺寸 / 颜色 / 边框 / 圆角 / hover / focus / disabled / 选中态
+			// 全在按钮族那几条（`.cbv-btn,.cbv-flt-chip,.cbv-mem-kindchip` 与 `.cbv-mem-kindchip.is-on`）。
+			// 这里不再写 height / border-radius / 字色 —— 第二来源一出现，五面板就会重新走样。
+			// 候选队列撤掉之后列表独占整行（设计 memory-list-detail-004 §一）：不再有 292px 的右栏。
+			'.cbv-mem-layout{display:flex;flex-direction:column;gap:10px;min-height:0}',
+			// 记忆页不许左右滑动：根上裁掉横向溢出，内部列一律 minmax(0,1fr)。
+			'.cbv-mem{overflow-x:hidden;container-type:inline-size}',
+			'.cbv-mem .cbv-scroll{overflow:hidden}',
+			'.cbv-mem-body{display:flex;flex-direction:column;min-height:0;height:100%}',
+			// 修订 R3（design-memory-role-card-layout-002 / B12/B15）：卡区 min 124（窄卡高）/ max 288（宽卡 2×140+8），超出在卡区内部纵滚；横向不滚。
+			'.cbv-mem-body .cbv-mem-tiles{flex:0 1 auto;min-height:124px;max-height:288px;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;overscroll-behavior:contain}',
+			'.cbv-mem-body .cbv-mem-layout{flex:1 1 auto;min-height:0;height:100%;overflow:hidden}',
+			'.cbv-mem-body .cbv-mem-entries{min-height:0;height:100%;overflow-y:auto;padding-right:2px}',
+			'.cbv-mem-entries{border:1px solid var(--dsw-alias-border-l2);border-radius:11px;overflow:hidden;background:var(--cbv-a1);min-width:0}',
+			// 列表行（人 2026-12-06）：勾选框常显；除左侧 28px 勾选热区外整行可点（手型连续）；动作在 meta 行右端。
+			// grid：28px 选择槽列 + 内容列；head 是命中层与内容层的共同定位容器，详情在 head 之外。
+			'.cbv-mem-entry{display:grid;grid-template-columns:28px minmax(0,1fr);align-items:start;border-bottom:1px solid var(--dsw-alias-border-l2);min-width:0}',
+			'.cbv-mem-entry:last-child{border-bottom:0}',
+			'.cbv-mem-entry-head{grid-column:1/-1;position:relative;display:grid;grid-template-columns:28px minmax(0,1fr);align-items:start;min-width:0}',
+			'.cbv-mem-entry-head:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+			// 选择槽：28px 常驻、勾选框常显（人 2026-12-06：没有选择模式）。label 自己可点（z-index 压在命中层之上），
+			// 命中层只在这一列让开；**不再**有「默认 pointer-events:none + 模式内覆盖」那套（label 永不隐藏）。
+			'.cbv-mem-select-slot{grid-column:1;grid-row:1;position:relative;z-index:2;display:flex;align-items:flex-start;justify-content:center;box-sizing:border-box;width:28px;padding-top:10px;pointer-events:auto;cursor:pointer}',
+			'.cbv-mem-select{width:14px;height:14px;margin:0;accent-color:var(--dsw-alias-state-business-primary);cursor:pointer}',
+			'.cbv-mem-entry.is-open{background:var(--cbv-a1)}',
+			// 命中层：绝对铺满 head；左侧 28px 那一列被勾选框 label 压住（那里切换选择、不展开），其余区域整行可点。
+			'.cbv-mem-entry-summary{position:absolute;inset:0;z-index:0;appearance:none;border:0;background:transparent;margin:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer}',
+			'.cbv-mem-entry-summary:focus-visible{outline:2px solid var(--dsw-alias-label-tertiary);outline-offset:-2px}',
+			// 内容层：只负责视觉（第一行四列 + meta 第二行），对指针透明 —— 点击穿到命中层。
+			'.cbv-mem-entry-content{grid-column:2;grid-row:1;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:9px;align-items:start;padding:10px 12px;pointer-events:none;min-width:0}',
+			'.cbv-mem-entry-kicker{font-size:9px;line-height:1.3;letter-spacing:.04em;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-entry-source{height:15px;padding:0 5px;font-size:9px;color:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-entry-time{font-size:9px;font-variant-numeric:tabular-nums}',
+			'.cbv-mem-entry-caret{font-size:10px;line-height:1;color:var(--dsw-alias-label-tertiary);padding-top:2px}',
+			// 行内详情：一次只展开一行；字段名/值两列，正文全文不截断（`pre-wrap`）。
+			'.cbv-mem-entry-detail{display:flex;flex-direction:column;gap:3px;padding:8px 12px 12px;border-top:1px dashed var(--dsw-alias-border-l2);font-size:10.5px;line-height:1.5;min-width:0;grid-column:2}',
+			'.cbv-mem-detail-row{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;align-items:baseline;min-width:0}',
+			'.cbv-mem-detail-label{color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+			'.cbv-mem-detail-value{color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}',
+
+			'.cbv-mem-dot{width:6px;height:6px;border-radius:50%;margin-top:5px;background:var(--dsw-alias-label-tertiary)}',
+			'.cbv-mem-dot--ok{background:var(--dsw-alias-state-business-primary)}',
+			'.cbv-mem-dot--warn{background:var(--dsw-alias-state-warn-primary)}',
+			'.cbv-mem-dot--bad{background:var(--dsw-alias-state-error-primary)}',
+			'.cbv-mem-dot--alt{background:var(--dsw-alias-state-business-tertiary)}',
+			'.cbv-mem-entry-main{min-width:0;display:flex;flex-direction:column;gap:3px}',
+			'.cbv-mem-entry-text{font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-primary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}',
+			// meta 行：来源 / 系统分 / 时间同一行；本行对指针透明，点击交给命中层。
+			'.cbv-mem-entry-meta{grid-column:2/-1;grid-row:2;display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:9px;color:var(--dsw-alias-label-tertiary);min-width:0;pointer-events:none}',
+			'.cbv-mem-points{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}',
+			// 记忆的筛选行：沿用共用骨架的上下发丝线，但允许换行（记忆页不许横向滚动）。
+			// 注意：`.cbv-mem-bar` 是**记忆卡里的进度条**（4px 圆角底）；筛选行是另一个类，别撞名。
+			'.cbv-mem .cbv-mem-toolbar{height:auto;min-height:34px;align-items:center;flex-wrap:wrap;overflow:visible;padding:0;background:transparent;border-radius:0}',
+			'.cbv-mem .cbv-mem-toolbar .cbv-mem-chips{flex-wrap:wrap}',
+			// 图例并进顶部筛选行右侧（人批准）：不新增一行、不占卡高；窄面板随 toolbar 一起换行。
+			// 文字 9px 用 `label-secondary`（`label-tertiary` 在卡底上只有 3.95:1，过不了 4.5:1）。
+			'.cbv-mem-legend{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;margin-left:auto;font-size:9px;color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mem-legend-item{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}',
+			'.cbv-mem-legend-swatch--role{flex:none;display:block;box-sizing:border-box;width:10px;height:7px;border-radius:2px;background:var(--cbv-viz-role-fill);border:1px solid var(--cbv-viz-role)}',
+			'.cbv-mem-legend-swatch--team{flex:none;display:block;box-sizing:border-box;width:12px;height:0;border-top:1.4px dashed var(--cbv-viz-team)}',
+			// 团队不可用（可评级角色 < 2）：整项灰化，但 `title` / 图例组 `aria-label` 同步给文字等价，不只靠透明度。
+			'.cbv-mem-legend-item.is-off{opacity:.5}',
+			// 窄档（容器 ≤760）：回到整页滚动；规则只写**容器的后代**（`.cbv-mem` 是容器本身，不能再当前缀）。
+			// 窄档（容器 ≤760）：回到整页滚动（列表一栏，不再有候选侧栏）。
+			// 注意 `.cbv-mem .cbv-scroll` 的权重必须与基础规则一致（基础是 0,2,0），否则被基础规则压住。
+			'@container (max-width:760px){.cbv-mem .cbv-scroll{overflow:auto}.cbv-mem-body{height:auto;flex:none}.cbv-mem-body .cbv-mem-layout{display:flex;flex-direction:column;flex:none;gap:10px;height:auto;overflow:visible;grid-template-rows:none}.cbv-mem-body .cbv-mem-entries{flex:none;height:auto;overflow:visible;max-height:none}}',
+			// 窄面板：类型 chips 占满整行、操作组落到下一行右端（wrap，不横向溢出）；选择槽保持 28px。
+			'@container (max-width:760px){.cbv-mem-batch-actions{margin-left:auto;padding-left:0;gap:var(--cbv-space-md)}.cbv-mem-kindchips{flex-basis:100%}.cbv-mem-entry-content{padding:8px 10px}.cbv-mem-select-slot{padding-top:8px}}',
+			// ── 卡片标签共用几何（2026-12-02 人：描边胶囊，透明底，一组并排只靠边框/文字色区分）──
+			// 唯一一处定义：角色 / 技能 / 记忆三栏的标签都挂 `.cbv-tag`（成员卡徽标与上下文「（末次）」不是标签，保持原样）。
+			// 颜色仍由各面的语义类给（状态色只改 color / border-color，不铺底）。
+			'.cbv-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;font-size:11px;line-height:1;font-weight:var(--cbv-weight-regular);white-space:nowrap;box-sizing:border-box}',
+			// 类型栏 = 全选框 + chips（左） + 批量操作组（右，同排）；chips wrapper 可压缩、操作组不抢宽度。
+			'.cbv-mem-kindbar{display:flex;align-items:center;gap:6px;row-gap:6px;flex-wrap:wrap;padding:0;min-height:28px}',
+			// 全选框：与行首 28px 选择槽同宽同左缘（对齐每行勾选框那一列）；勾选框本体复用 `.cbv-mem-select`。
+			'.cbv-mem-allbox{display:flex;align-items:center;justify-content:center;width:28px;flex:0 0 auto;box-sizing:border-box;cursor:pointer}',
+			'.cbv-mem-kindchips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1 1 auto;min-width:0}',
+			// 批量操作组（设计 007 §6.5/§9.2）：**没有容器** —— 不加描边 / 底色 / 圆角 / 阴影，
+			// 就是一行右端的几个轻量文本按钮；与类型 chips 同排，靠 24px 高度与次级字色拉开层级。
+			'.cbv-mem-batch-actions{display:flex;align-items:center;gap:var(--cbv-space-xl);flex-wrap:wrap;margin-left:auto;padding-left:var(--cbv-space-2xl);flex:none;min-width:0;min-height:28px}',
+			'.cbv-mem-batch-count{font-size:var(--cbv-font-sm);color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}',
+			// 操作按钮统一 `.cbv-btn`（与「角色」「导入」同款）；删除不再单独着色，破坏性提醒交给确认弹窗。
+			'.cbv-mem-project{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--cbv-a1);font-size:var(--cbv-font-sm);color:var(--dsw-alias-label-secondary)}',
+			'.cbv-mem-project b{font-size:18px;line-height:1;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}',
+			'.cbv-mem-project-name{font-weight:var(--cbv-weight-strong);color:var(--dsw-alias-label-primary)}',
+			'.cbv-mem-project-counts{display:inline-flex;align-items:center;gap:6px 12px;flex-wrap:wrap;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
+			// 缺包那一块：与卡上「任务包缺失」同一套告警色（虚线琥珀），文字仍是正文色。
+			'.cbv-package-missing{border-style:dashed}',
+		].join('\n')
+
