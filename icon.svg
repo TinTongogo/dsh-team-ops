@@ -1,0 +1,32 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="team-ops-title team-ops-desc">
+  <title id="team-ops-title">dsh-team-ops</title>
+  <desc id="team-ops-desc">三名角色的彩色定位销挂在一块共享任务看板上，右侧一列已完成；看板后面的两层薄板表示跨会话留存的记忆与历史。</desc>
+
+  <!-- 底板：深墨蓝圆角方。内侧一道极淡描边，保证在深色界面上仍能读出边界 -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="#0A1930"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="2"/>
+
+  <!-- 记忆层：主看板后面两层错开的薄板，表示跨会话留存的历史状态与计划 -->
+  <rect x="140" y="118" width="288" height="232" rx="38" fill="#16345C"/>
+  <rect x="118" y="140" width="288" height="232" rx="38" fill="#1D3F6E"/>
+
+  <!-- 共享看板：一块浅色任务板，三列对应待办 / 进行中 / 已完成 -->
+  <rect x="96" y="162" width="288" height="232" rx="38" fill="#F7FAFF"/>
+  <rect x="116" y="206" width="78" height="164" rx="22" fill="#E2EBF7"/>
+  <rect x="205" y="206" width="78" height="164" rx="22" fill="#E2EBF7"/>
+  <rect x="294" y="206" width="78" height="164" rx="22" fill="#E2EBF7"/>
+
+  <!-- 任务：前两列是待办条目，第三列是已完成 -->
+  <rect x="128" y="224" width="54" height="18" rx="9" fill="#0A1930" fill-opacity="0.22"/>
+  <rect x="128" y="256" width="34" height="18" rx="9" fill="#0A1930" fill-opacity="0.12"/>
+  <rect x="217" y="224" width="54" height="18" rx="9" fill="#0A1930" fill-opacity="0.26"/>
+  <rect x="217" y="256" width="54" height="18" rx="9" fill="#0A1930" fill-opacity="0.12"/>
+  <rect x="306" y="218" width="54" height="54" rx="14" fill="#FFB750"/>
+  <path d="M319 245l9 10 17-21" stroke="#0A1930" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="306" y="288" width="54" height="18" rx="9" fill="#0A1930" fill-opacity="0.12"/>
+
+  <!-- 角色：三名成员挂在看板上沿，中间一位更大、琥珀色，表示协调者 -->
+  <circle cx="155" cy="162" r="24" fill="#38D6C6" stroke="#0A1930" stroke-width="3"/>
+  <circle cx="333" cy="162" r="24" fill="#7FA6FF" stroke="#0A1930" stroke-width="3"/>
+  <circle cx="244" cy="162" r="30" fill="#FFB750" stroke="#0A1930" stroke-width="3"/>
+</svg>
